@@ -23,6 +23,8 @@ const METRIC_KEYS = [
   'defects_caught',
   'defects_escaped',
   'reviewer_false_positives',
+  // 审查报告里的总条数：误报率要分母，光有分子算不出来（EVAL.md「指标口径」）。
+  'reviewer_findings',
 ];
 
 function firstLine(text) {

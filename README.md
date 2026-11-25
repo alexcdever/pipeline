@@ -47,7 +47,7 @@ node tools/lint.js --repo-root <worktree 路径> [--base <主分支>] [--id <任
 
 四项检查：`.pipeline/` 四文件齐且非空、`scope_check.js` 的 `outOfScope` 为空、`executor.md` 与 `reviewer.md` 各记了全量测试命令与退出码。全过退 0，任何一项不过退 1（那一项 `ok: false`，`detail` 说清缺什么），参数识别不了退 2。
 
-记录写到 `tools/paths.js` 算出的那个桶目录下的 `runs/`，文件名 `<时间>-<任务名>.json`：`task`/`branch`/`finishedAt`/`skillVersion`/`docHash`/`lintVersion`/`env`/`sizeBucket`/`changedLines`/`checks`/`metrics`/`pending`/`verdict`。九个指标脚本不猜、初始全是 `null`，事后用 `--set human_interrupts=2` 这样的参数补进最新那份记录里（**不新写记录**）。`--set` 只认那九个指标键（`verdict`/`checks`/`schema` 这些结论不许改：一个笔误就能把不合格记录洗成合格的），值只认十进制数字、其余原样存字符串，键或值不合规退 2 且不写盘。字段口径见 `EVAL.md`「run 记录」，用法细节见 `tools/README.md`。
+记录写到 `tools/paths.js` 算出的那个桶目录下的 `runs/`，文件名 `<时间>-<任务名>.json`：`task`/`branch`/`finishedAt`/`skillVersion`/`docHash`/`lintVersion`/`env`/`sizeBucket`/`changedLines`/`checks`/`metrics`/`pending`/`verdict`。十个指标脚本不猜、初始全是 `null`，事后用 `--set human_interrupts=2` 这样的参数补进最新那份记录里（**不新写记录**）。`--set` 只认那十个指标键（`verdict`/`checks`/`schema` 这些结论不许改：一个笔误就能把不合格记录洗成合格的），值只认十进制数字、其余原样存字符串，键或值不合规退 2 且不写盘。字段口径见 `EVAL.md`「run 记录」，用法细节见 `tools/README.md`。
 
 **`PIPELINE_DATA_ROOT` 是给测试用的**：设了它就顶替用户级数据目录（桶结构照旧），测试才不会往真实数据目录里写记录。**正常使用不该设**——设了，跨任务看基线时会找不到数据。
 
