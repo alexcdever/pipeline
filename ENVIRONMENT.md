@@ -6,6 +6,16 @@
 
 **它只解释判据的来历，不新增规则。** 与 `SKILL.md` 冲突时以 `SKILL.md` 为准。
 
+**遇到哪类事查哪一节**（不用全读）：
+
+- 范围核对 / diff 漏文件 → 「git」节（两点 `git diff`、`git -C` 四种坏法、`git branch -D` 占用）
+- 清场删不动、链接穿透 → 「git」节（`worktree remove` 穿透、`clean -ffdx`、`.gitignore` 已跟踪无效）与「Windows 与 PowerShell」节（`Permission denied`、rename 不可信）
+- `info/exclude` 条目 / 裸通配 → 「git」节
+- 端口能起、进程号判据 → 「Windows 与 PowerShell」节（双监听、`Get-NetTCPConnection` 只回一行、`Start-Process -PassThru`）
+- Rust / Cargo 冷编译、共享 target → 「Rust / Cargo」节
+- `node_modules` / pnpm 复用 → 「Node / pnpm」节
+- 退出码、临时目录回收、`--no-verify`、钩子生效 → 「宿主执行层」节
+
 ## git
 
 **两点 `git diff <主分支> <id>` 会漏掉主分支前移后别人的提交。** 它比较的是两个尖端快照，merge-base 之后主分支上落的提交不出现在结果里；要和 merge-base 比（`git diff <主分支>...<id>`），或逐条看 `git log --name-only <主分支>..<id>` 的文件清单。
