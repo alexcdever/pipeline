@@ -222,8 +222,24 @@ function writeRecord(repoRoot, record) {
   return file;
 }
 
+// --set 的值：只认十进制数字（可带负号与小数），别的一律按字符串原样存。
+// 不用 Number()：它会把 1e3、0x10、' 3 '、Infinity 都吃成数字，记录里就分不清
+// 「填了 1000」与「写错了 1e3」——这些数是给跨任务比基线用的，不能这么含糊。
+function parseSetValue(value) {
+  return /^-?\d+(\.\d+)?$/.test(value) ? Number(value) : value;
+}
+
 // --set：只改 runs/ 里字典序最后那份（文件名前缀是时间，字典序即时间序），不新写记录。
+// 键只认 METRIC_KEYS：verdict / checks / schema 这些是脚本算出来的**结论**，--set 的语义
+// 只是「补记指标」——一个键名笔误（想写 rework 写成 verdict）就能把不合格的记录洗成合格的，
+// 跨任务比基线时看不出来。所以键不认识就在写盘之前挡掉。
 function applySets(repoRoot, sets) {
+  const unknown = sets.map((set) => set.key).filter((key) => !METRIC_KEYS.includes(key));
+  if (unknown.length) {
+    // 先整批查键再动盘：不能改掉一半再报错。
+    console.error('--set 只认指标键：' + unknown.join('、') + '（可用的键：' + METRIC_KEYS.join('、') + '）');
+    process.exit(2);
+  }
   const dir = runsDirOf(repoRoot);
   const files = runFilesOf(dir);
   if (!files.length) {
@@ -231,14 +247,18 @@ function applySets(repoRoot, sets) {
     process.exit(2);
   }
   const file = path.join(dir, files[files.length - 1]);
-  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (!record.metrics) record.metrics = emptyMetrics();
-  for (const { key, value } of sets) {
-    const numeric = value.trim() === '' ? NaN : Number(value);
-    const parsed = Number.isFinite(numeric) ? numeric : value;
-    if (Object.prototype.hasOwnProperty.call(record.metrics, key)) record.metrics[key] = parsed;
-    else record[key] = parsed;
+  let record;
+  try {
+    record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    // 记录是后面跨任务判断用的：读不动就点名哪个文件、退 2，别吐一段栈让人以为脚本自己崩了。
+    // 报错必须是一行：JSON.parse 的消息里可能带换行与输入片段，压成一行才不会看着像栈。
+    const reason = String(error && error.message ? error.message : error).replace(/\s*\r?\n\s*/g, ' ');
+    console.error('记录不是合法 JSON：' + file + '（' + reason + '）');
+    process.exit(2);
   }
+  if (!record.metrics) record.metrics = emptyMetrics();
+  for (const { key, value } of sets) record.metrics[key] = parseSetValue(value);
   record.pending = pendingOf(record.metrics);
   fs.writeFileSync(file, JSON.stringify(record, null, 2) + '\n');
   console.log(JSON.stringify(record, null, 2));
@@ -309,4 +329,9 @@ function main() {
   process.exit(record.verdict === 'ok' ? 0 : 1);
 }
 
-main();
+// METRIC_KEYS 导出给测试用：EVAL.md「指标口径」表要与它同名同序，两边改一边就得红。
+// 选导出而不是让测试正则读源码——正则跟着实现形状走，换个写法就假红；导出的是模块
+// 真正拿去校验 --set 的那份常量，测试与实现共用一个事实源。
+module.exports = { METRIC_KEYS };
+
+if (require.main === module) main();
