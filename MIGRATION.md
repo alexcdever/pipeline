@@ -112,7 +112,7 @@ docs/tasks/*.md -text   # 按上面的条件删除这一行
 git worktree list
 ```
 
-`.worktrees/` 下每个目录都是一个旧任务（旧版也用这个父目录）。目录已被手工删掉、`git worktree list` 还列着的（stale 登记）先 `git worktree prune`，再删分支。其余逐个——**先按步骤 3 那套认归属**（目录里有旧版 `.pipeline/` 痕迹、或分支可确认是旧任务），认不出的别动、问用户；新版任务也挂在这个父目录下，别误删在跑的任务：
+`.worktrees/` 下每个目录都是一个旧任务（旧版也用这个父目录）。目录已被手工删掉、`git worktree list` 还列着的（stale 登记）先 `git worktree prune`，再删分支。其余逐个——**先按步骤 3 那套认归属**（目录里有旧版 `.pipeline/` 痕迹、或分支可确认是旧任务），认不出的别动、问人类开发者；新版任务也挂在这个父目录下，别误删在跑的任务：
 
 ```bash
 git worktree remove .worktrees/<task-id>   # 留有未提交改动或未跟踪文件的加 --force

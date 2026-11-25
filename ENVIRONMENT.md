@@ -12,7 +12,7 @@
 - 清场删不动、链接穿透 → 「git」节（`worktree remove` 穿透、`clean -ffdx`、`.gitignore` 已跟踪无效）与「Windows 与 PowerShell」节（`Permission denied`、rename 不可信）
 - `info/exclude` 条目 / 裸通配 → 「git」节
 - 端口能起、进程号判据 → 「Windows 与 PowerShell」节（双监听、`Get-NetTCPConnection` 只回一行、`Start-Process -PassThru`）
-- Rust / Cargo 冷编译、共享 target 与 sccache → 「Rust / Cargo」节（sccache 装了但没配 `RUSTC_WRAPPER` 的，比共享 target 更省磁盘，应提示用户配上）
+- Rust / Cargo 冷编译、共享 target 与 sccache → 「Rust / Cargo」节（sccache 装了但没配 `RUSTC_WRAPPER` 的，比共享 target 更省磁盘，应提示人类开发者配上）
 - `node_modules` / pnpm 复用 → 「Node / pnpm」节
 - 退出码、临时目录回收、`--no-verify`、钩子生效 → 「宿主执行层」节
 
@@ -46,7 +46,7 @@
 
 **`worktree remove` 在 Windows 上遇到文件占用会 `Permission denied`。** 而它失败之前已经删掉了文件与 `.pipeline/`、也移除了登记，只留下一个空目录加 `.git` 文件与分支。这一格极难辨认，处置见 `RECOVERY.md`。
 
-**`Start-Process -PassThru`（POSIX（类 Unix 系统）：`cmd & echo $!`）拿到的进程号要记下来。** 这是唯一可靠的停机依据；进程号丢了就只能按 `SKILL.md` 第 9 条问用户。
+**`Start-Process -PassThru`（POSIX（类 Unix 系统）：`cmd & echo $!`）拿到的进程号要记下来。** 这是唯一可靠的停机依据；进程号丢了就只能按 `SKILL.md` 第 9 条问人类开发者。
 
 ## Rust / Cargo
 
@@ -58,7 +58,7 @@
 
 **`cargo clean` 不存在「只清本 worktree」的语义。** 复用共享 target 的项目要把「禁止裸 clean」写进项目约定。
 
-**sccache 比共享 target 更省磁盘**：它缓存的是编译产物本身，中间产物不再整目录落在每个 worktree 里；`CARGO_TARGET_DIR` 只复用产物、仍要为每棵树留一份编译中间产物。所以：sccache 装了但 cargo 没配 `RUSTC_WRAPPER` 的，**在摸底或派发时提示用户配一下**（`RUSTC_WRAPPER=sccache` 或 `[build] rustc-wrapper = "sccache"`），比共享 target 更划算。**生成式 workspace 把 crate 挂成绝对路径 `path` 依赖时，每个 checkout 是不同 unit，本地 crate 不复用**（例：nsh 给每个 checkout 生成 `.nsh/rust` 容器 crate）。所以共享 target 省掉的是依赖，省不掉本地 crate 本身。也别指望 sccache 补这一段：`SCCACHE_BASEDIRS` 归一化的是 rustc 的参数与 CWD，改变不了 Cargo 按 `PackageId` 分桶——实测过的项目里 Rust 编译几乎零命中（少数命中都来自 vendored 的 C 代码）。
+**sccache 比共享 target 更省磁盘**：它缓存的是编译产物本身，中间产物不再整目录落在每个 worktree 里；`CARGO_TARGET_DIR` 只复用产物、仍要为每棵树留一份编译中间产物。所以：sccache 装了但 cargo 没配 `RUSTC_WRAPPER` 的，**在摸底或派发时提示人类开发者配一下**（`RUSTC_WRAPPER=sccache` 或 `[build] rustc-wrapper = "sccache"`），比共享 target 更划算。**生成式 workspace 把 crate 挂成绝对路径 `path` 依赖时，每个 checkout 是不同 unit，本地 crate 不复用**（例：nsh 给每个 checkout 生成 `.nsh/rust` 容器 crate）。所以共享 target 省掉的是依赖，省不掉本地 crate 本身。也别指望 sccache 补这一段：`SCCACHE_BASEDIRS` 归一化的是 rustc 的参数与 CWD，改变不了 Cargo 按 `PackageId` 分桶——实测过的项目里 Rust 编译几乎零命中（少数命中都来自 vendored 的 C 代码）。
 
 ## Node / pnpm
 
@@ -78,6 +78,6 @@
 
 **系统临时目录会被回收。** 长输出日志放在那里，过一段时间可能就读不到了；关键验收的日志读不到时按证据缺失处理、重跑取回。
 
-**`--no-verify` 这类开关只要存在就一定会被用。** 纯钩子方案挡得住「忘了跑」，挡不住「故意不跑」，而且用户手工 push、别的 agent push 都绕得过去。这就是 `SKILL.md` 要求这道检查必须由项目侧自动化强制、`TESTING.md` 里又要求「能上远端规则就上远端规则」的原因：那一层绕不过去。
+**`--no-verify` 这类开关只要存在就一定会被用。** 纯钩子方案挡得住「忘了跑」，挡不住「故意不跑」，而且人类开发者手工 push、别的 agent push 都绕得过去。这就是 `SKILL.md` 要求这道检查必须由项目侧自动化强制、`TESTING.md` 里又要求「能上远端规则就上远端规则」的原因：那一层绕不过去。
 
 **装好的钩子不等于生效。** 路径写错、可执行位没设、在 worktree 里钩子目录不生效、CI 配了但没设成必需检查，每一种都会让它在应该失败的时候静默放行。唯一跨系统都成立的验证方式是故意让它失败一次。

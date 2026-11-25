@@ -100,7 +100,7 @@ if (absoluteElapsedMin >= absoluteMin) {
     verdict = 'stalled-dead'; reason = '进程不在';
   } else if (processState === 'alive') {
     // 拿不到处理器时间的宿主：文件也不动 + 无进展 → livelock 候选
-    verdict = 'stalled-livelock'; reason = extensionsUsed >= 2 ? '进程在、仍无进展、已延长两次' : '进程在、无进展（建议延长或问用户）';
+    verdict = 'stalled-livelock'; reason = extensionsUsed >= 2 ? '进程在、仍无进展、已延长两次' : '进程在、无进展（建议延长或问人类开发者）';
   } else {
     verdict = 'stalled-livelock'; reason = '拿不到进程状态，按无进展处理';
   }
