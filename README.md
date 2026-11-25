@@ -47,7 +47,7 @@ node --test "test/*.test.js"
 
 只用 `node:test` 与 `node:assert`，零依赖，不需要 `package.json`。**看 `# tests` 与 `# fail`，不要只看退出码**：这个 glob 一个文件都没匹配到时，Node 会退 0 并打印 `# tests 0`。
 
-测试不在仓库里建任何东西，跑完 `git status` 应当还是干净的。仓库外它写两处，都是自己建、自己删：系统临时目录（临时仓库目录、指向本仓库的 junction），以及系统数据目录里 `projects\<桶>` 下的桶目录（`--ensure` 那条测试要验它真能建出来；落点见 `EVAL.md`）。
+测试不在仓库里建任何东西，跑完 `git status` 应当还是干净的。仓库外它写两处，都是自己建、自己删：系统临时目录（临时仓库、临时 worktree、指向本仓库的 junction），以及系统数据目录 `pipeline\projects\` 下按临时目录算出的那个桶目录（`--ensure` 那条测试要验它真能建出来；落点见 `EVAL.md`）。
 
 ## 出处
 
