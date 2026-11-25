@@ -68,14 +68,14 @@ test('环境与规模字段：platform、node 照实填，shell 与 model 允许
   });
 });
 
-test('metrics 全是 null，pending 列出全部九个键', () => {
+test('metrics 全是 null，pending 列出全部十个键', () => {
   withTempDir((dir) => {
     const { records } = lintOnce(dir);
     const record = records[0];
     assert.deepStrictEqual(Object.keys(record.metrics), [
       'human_interrupts', 'self_decidable_questions', 'rework', 'main_context_peak_tokens',
       'subagent_token_ratio', 'skill_overhead_ratio', 'defects_caught', 'defects_escaped',
-      'reviewer_false_positives',
+      'reviewer_false_positives', 'reviewer_findings',
     ]);
     assert.ok(Object.values(record.metrics).every((v) => v === null), '脚本不猜这些数，初始都该是 null');
     assert.deepStrictEqual(record.pending, Object.keys(record.metrics));

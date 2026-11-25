@@ -47,6 +47,20 @@ function runLint(args, options) {
   return spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8', env: childEnv });
 }
 
+// 跑 report.js。与 runLint 同一套：脚本用绝对路径（cwd 留给被测仓库），
+// PIPELINE_DATA_ROOT 必须指到临时目录——不设它 report 会去读真实的系统数据目录。
+function runReport(args, options) {
+  const { cwd = repoRoot, dataRoot, env } = options || {};
+  const childEnv = { ...process.env, ...(env || {}) };
+  for (const [key, value] of Object.entries(env || {})) {
+    if (value === undefined) delete childEnv[key];
+  }
+  if (dataRoot === undefined) delete childEnv.PIPELINE_DATA_ROOT;
+  else childEnv.PIPELINE_DATA_ROOT = dataRoot;
+  const script = path.join(repoRoot, 'tools', 'report.js');
+  return spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8', env: childEnv });
+}
+
 // win32 用 junction（不需要管理员权限），其余平台用目录符号链接。
 function makeDirLink(target, linkPath) {
   fs.symlinkSync(target, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
@@ -85,5 +99,5 @@ function hashOfRealPath(p) {
 }
 
 module.exports = {
-  repoRoot, runPaths, runLint, withTempDir, makeDirLink, parseStdout, git, mainWorktreeRootOf, hashOfRealPath,
+  repoRoot, runPaths, runLint, runReport, withTempDir, makeDirLink, parseStdout, git, mainWorktreeRootOf, hashOfRealPath,
 };
