@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+// paths —— 技能自身数据的落点解析（EVAL.md「数据落在哪」）。只做确定性解析，不含判断。
+// 用法:
+//   node tools/paths.js --repo-root <path> [--ensure]
+//   其他 tools/*.js 里 require('./paths') 拿 dataRoot() / projectBucket() / projectDir()。
+// 输出 JSON: { dataRoot, projectDir, runsDir, reportsDir, baselineFile, bucket }
+// --ensure: 把 projectDir/runsDir/reportsDir 建出来（幂等）。
+const os = require('node:os');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+function arg(n, def) { const i = process.argv.indexOf('--' + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : def; }
+
+function dataRoot() {
+  if (process.platform === 'win32') {
+    const base = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(base, 'pipeline');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'pipeline');
+  }
+  const state = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
+  return path.join(state, 'pipeline');
+}
+
+// 桶 = 仓库真实路径的哈希。用 realpathSync 解符号链接：同一仓库从不同路径
+// 进来（/tmp 与 /private/tmp、Windows 短名与长名、junction）会算成同一桶。
+function projectBucket(repoRoot) {
+  let p = fs.realpathSync(repoRoot);
+  if (process.platform === 'win32') p = p.toLowerCase(); // 大小写不敏感
+  return crypto.createHash('sha256').update(p).digest('hex').slice(0, 16);
+}
+
+function projectDir(repoRoot) {
+  return path.join(dataRoot(), 'projects', projectBucket(repoRoot));
+}
+
+module.exports = { dataRoot, projectBucket, projectDir };
+
+if (require.main === module) {
+  const repoRoot = arg('repo-root');
+  const ensure = process.argv.includes('--ensure');
+  if (!repoRoot) {
+    console.error('usage: node tools/paths.js --repo-root <path> [--ensure]');
+    process.exit(2);
+  }
+  let root;
+  try {
+    root = fs.realpathSync(repoRoot);
+  } catch (e) {
+    console.error('--repo-root 不存在或不可读: ' + repoRoot);
+    process.exit(2);
+  }
+  const dir = projectDir(root);
+  const result = {
+    dataRoot: dataRoot(),
+    projectDir: dir,
+    runsDir: path.join(dir, 'runs'),
+    reportsDir: path.join(dir, 'reports'),
+    baselineFile: path.join(dir, 'baseline.json'),
+    bucket: projectBucket(root),
+  };
+  if (ensure) {
+    fs.mkdirSync(result.runsDir, { recursive: true });
+    fs.mkdirSync(result.reportsDir, { recursive: true });
+  }
+  console.log(JSON.stringify(result, null, 2));
+}

@@ -18,6 +18,7 @@
 | `templates/` | 派发材料与 `task.md` 的模板：`task.md` 上段 12 字段占位符、派发材料三层各一节。复制后填空，不靠记性枚举 |
 | `tools/` | Node.js 确定性工具：`wait_check`（等待判定）、`scope_check`（范围核对集合差）、`residual_scan`（四源盘点）、`cleanup`（保序清场）。零依赖 |
 | `MIGRATION.md` | 从前一版（带 `pipeline_tools` 的那版）迁过来的一次性清理清单。**不是契约的一部分** |
+| `EVAL.md` | 评估口径：技能自身的数据落在哪、指标叫什么、什么叫异常、什么要上报。**只有本地这半，上报通道是下一步**；只管口径，时机归 `SKILL.md` |
 
 ## 用词也归它管
 
