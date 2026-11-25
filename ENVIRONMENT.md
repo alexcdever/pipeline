@@ -12,7 +12,7 @@
 - 清场删不动、链接穿透 → 「git」节（`worktree remove` 穿透、`clean -ffdx`、`.gitignore` 已跟踪无效）与「Windows 与 PowerShell」节（`Permission denied`、rename 不可信）
 - `info/exclude` 条目 / 裸通配 → 「git」节
 - 端口能起、进程号判据 → 「Windows 与 PowerShell」节（双监听、`Get-NetTCPConnection` 只回一行、`Start-Process -PassThru`）
-- Rust / Cargo 冷编译、共享 target → 「Rust / Cargo」节
+- Rust / Cargo 冷编译、共享 target 与 sccache → 「Rust / Cargo」节（sccache 装了但没配 `RUSTC_WRAPPER` 的，比共享 target 更省磁盘，应提示用户配上）
 - `node_modules` / pnpm 复用 → 「Node / pnpm」节
 - 退出码、临时目录回收、`--no-verify`、钩子生效 → 「宿主执行层」节
 
@@ -50,7 +50,7 @@
 
 ## Rust / Cargo
 
-**`CARGO_TARGET_DIR` 指向共享目录即可让多个 worktree 复用编译产物。** Cargo 的指纹按 crate 内容寻址、不含绝对路径；registry 依赖跨 checkout 直接命中。冷编译动辄几十分钟的项目，新 worktree 跑构建/测试前在派发材料里给出共享 target，实测可省掉整块冷编译（某 610 包项目 26–30min → 约 2min）。
+**`CARGO_TARGET_DIR` 只在系统没装 sccache、或 cargo 没配置用它时才拿来指向共享目录。** Cargo 的指纹按 crate 内容寻址、不含绝对路径；registry 依赖跨 checkout 直接命中。冷编译动辄几十分钟的项目，新 worktree 跑构建/测试前在派发材料里给出共享 target，实测可省掉整块冷编译（某 610 包项目 26–30min → 约 2min）。
 
 **共享 target 下裸 `cargo clean` 删的是整个目录**——所有 worktree 一起遭殃。`cargo clean -p <spec>` 只按 package 清，但同样不区分哪个 checkout 编的。
 
@@ -58,7 +58,7 @@
 
 **`cargo clean` 不存在「只清本 worktree」的语义。** 复用共享 target 的项目要把「禁止裸 clean」写进项目约定。
 
-**生成式 workspace 把 crate 挂成绝对路径 `path` 依赖时，每个 checkout 是不同 unit，本地 crate 不复用**（例：nsh 给每个 checkout 生成 `.nsh/rust` 容器 crate）。所以共享 target 省掉的是依赖，省不掉本地 crate 本身。也别指望 sccache 补这一段：`SCCACHE_BASEDIRS` 归一化的是 rustc 的参数与 CWD，改变不了 Cargo 按 `PackageId` 分桶——实测过的项目里 Rust 编译几乎零命中（少数命中都来自 vendored 的 C 代码）。
+**sccache 比共享 target 更省磁盘**：它缓存的是编译产物本身，中间产物不再整目录落在每个 worktree 里；`CARGO_TARGET_DIR` 只复用产物、仍要为每棵树留一份编译中间产物。所以：sccache 装了但 cargo 没配 `RUSTC_WRAPPER` 的，**在摸底或派发时提示用户配一下**（`RUSTC_WRAPPER=sccache` 或 `[build] rustc-wrapper = "sccache"`），比共享 target 更划算。**生成式 workspace 把 crate 挂成绝对路径 `path` 依赖时，每个 checkout 是不同 unit，本地 crate 不复用**（例：nsh 给每个 checkout 生成 `.nsh/rust` 容器 crate）。所以共享 target 省掉的是依赖，省不掉本地 crate 本身。也别指望 sccache 补这一段：`SCCACHE_BASEDIRS` 归一化的是 rustc 的参数与 CWD，改变不了 Cargo 按 `PackageId` 分桶——实测过的项目里 Rust 编译几乎零命中（少数命中都来自 vendored 的 C 代码）。
 
 ## Node / pnpm
 
