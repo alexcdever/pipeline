@@ -13,7 +13,11 @@ const { spawnSync } = require('node:child_process');
 
 function arg(n, def) { const i = process.argv.indexOf('--' + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : def; }
 
+// 测试用：设了 PIPELINE_DATA_ROOT 就顶替下面按平台算出来的那个目录，桶结构照旧
+// （<它>/projects/<桶>/）。正常使用不该设——设了就会写到真实数据目录之外去。
 function dataRoot() {
+  const override = process.env.PIPELINE_DATA_ROOT;
+  if (override) return override;
   if (process.platform === 'win32') {
     const base = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
     return path.join(base, 'pipeline');
