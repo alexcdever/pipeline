@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { withTempDir, runReport } = require('./helpers');
 const { makeReportRepo, reportsDirOf, writeRuns, dayEntries } = require('./report-fixture');
+const { sectionReportFields } = require('../tools/report');
 
 // EVAL.md「上报内容白名单」：12 个键，写死在这里，别从实现里 import（那样实现写错也测不出来）。
 const WHITELIST = [
@@ -60,6 +61,34 @@ test('命中多条时，「上报字段」里的键全部来自白名单', () =>
       assert.ok(WHITELIST.includes(key), '「' + key + '」不在白名单里：\n' + sectionOf(text, '上报字段'));
     }
   });
+});
+
+// 白名单不是摆设：喂一个带越界键的命中，渲染必须当场炸——这是写代码的人犯错，
+// 不能悄悄丢字段，更不能让超白名单的键流进「上报字段」一节。
+test('fields 里出现白名单外的键 → 渲染直接抛错', () => {
+  const hits = [{
+    signal: '测试信号',
+    fields: { rule_id: 'x', report_should_not_carry_this: 'leak' },
+  }];
+  assert.throws(() => sectionReportFields(hits), /report_should_not_carry_this/);
+});
+
+// 反方向：REPORT_KEYS 里删掉一个现在会写的键，有测试得跟着红——上面那条集成测试
+// 断言「键全在白名单」，白名单缩水后现有键就出不来了。
+test('白名单里的每个键都被某条命中写过（删一个键就有测试红）', () => {
+  const hits = [{
+    signal: '测试信号',
+    fields: {
+      rule_id: 'x', consecutive_tasks: 3, ratio: 1.5, skill_version: 'v', doc_hash: 'h',
+      lint_version: 'l', platform: 'p', shell: 's', model: 'm', size_bucket: 'b',
+      other_rule_id: 'o', human_decision: 'd',
+    },
+  }];
+  // 十二键全给一遍，不该抛——抛了就说明白名单比实际写的键少了。
+  const lines = sectionReportFields(hits).join('\n');
+  for (const key of WHITELIST) {
+    assert.ok(lines.includes('- ' + key + ':'), '白名单键 ' + key + ' 渲染不出来：\n' + lines);
+  }
 });
 
 test('报告全文不含 --repo-root 指向的临时路径与数据目录路径', () => {

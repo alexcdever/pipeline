@@ -377,6 +377,13 @@ function sectionReportFields(hits) {
   for (const [i, hit] of hits.entries()) {
     lines.push('### 命中 ' + (i + 1) + '：' + hit.signal);
     lines.push('');
+    // fields 的键必须落在 EVAL.md 白名单（REPORT_KEYS）里。超了是写代码的人犯错——
+    // 当场炸出来，不能悄悄丢字段也不能写一份超白名单的草稿出去。
+    for (const key of Object.keys(hit.fields)) {
+      if (!REPORT_KEYS.includes(key)) {
+        throw new Error('上报字段越出白名单：' + hit.signal + ' 里有 ' + key);
+      }
+    }
     for (const [key, value] of Object.entries(hit.fields)) {
       if (value === undefined || value === null) continue;
       lines.push('- ' + key + ': ' + value);
@@ -491,7 +498,7 @@ function main() {
 
 module.exports = {
   METRIC_KEYS, REPORT_KEYS, WINDOW_SIZE, CONTINUOUS_COUNT, MIN_SAMPLES, TREND_MIN_DAYS,
-  TREND_METRIC, parseArgs, medianOf, trendBaselineOf,
+  TREND_METRIC, parseArgs, medianOf, trendBaselineOf, sectionReportFields,
 };
 
 if (require.main === module) main();
