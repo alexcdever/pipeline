@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // lint —— 任务收尾的四项确定性检查，外加一份 run 记录（EVAL.md「指标口径」）。只做确定性动作。
-// 用法: node tools/lint.js --repo-root <path> [--base <branch>] [--id <task>]
+// 用法: node tools/lint.js --repo-root <path> [--base <branch>] [--id <task>] [--set <key>=<value>]
 // 退出码: 0 四项全过 / 1 有项不过 / 2 用法错误（与 tools/paths.js 同一档）
 // 记录落在 require('./paths').projectDir(repoRoot)/runs/ 下，一个任务一个文件，不追加。
 const fs = require('node:fs');
@@ -9,7 +9,7 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const paths = require('./paths');
 
-const USAGE = 'usage: node tools/lint.js --repo-root <path> [--base <branch>] [--id <task>]';
+const USAGE = 'usage: node tools/lint.js --repo-root <path> [--base <branch>] [--id <task>] [--set <key>=<value>]';
 
 const PIPELINE_FILES = ['task.md', 'progress.md', 'executor.md', 'reviewer.md'];
 
@@ -38,12 +38,21 @@ function readTextOrNull(file) {
   }
 }
 
-// 只认下面这三种带值的参数。别的写法一律按用法错误处理。
+// 只认下面这四种带值的参数；--set 可以重复。别的写法一律按用法错误处理。
 function parseArgs(argv) {
-  const opts = { repoRoot: null, base: 'main', id: null };
+  const opts = { repoRoot: null, base: 'main', id: null, sets: [] };
   const valued = new Map([['--repo-root', 'repoRoot'], ['--base', 'base'], ['--id', 'id']]);
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
+    if (token === '--set') {
+      const raw = argv[i + 1];
+      if (raw === undefined) return { error: '--set 缺少 <键>=<值>' };
+      const eq = raw.indexOf('=');
+      if (eq <= 0) return { error: '--set 的值要写成 <键>=<值>：' + raw };
+      opts.sets.push({ key: raw.slice(0, eq), value: raw.slice(eq + 1) });
+      i++;
+      continue;
+    }
     const field = valued.get(token);
     if (!field) return { error: '识别不了的参数：' + token };
     const value = argv[i + 1];
@@ -195,12 +204,44 @@ function runsDirOf(repoRoot) {
   return path.join(paths.projectDir(repoRoot), 'runs');
 }
 
+function runFilesOf(dir) {
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names.filter((name) => name.endsWith('.json')).sort();
+}
+
 function writeRecord(repoRoot, record) {
   const dir = runsDirOf(repoRoot);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, stampOf(new Date()) + '-' + safeFileName(record.task) + '.json');
   fs.writeFileSync(file, JSON.stringify(record, null, 2) + '\n');
   return file;
+}
+
+// --set：只改 runs/ 里字典序最后那份（文件名前缀是时间，字典序即时间序），不新写记录。
+function applySets(repoRoot, sets) {
+  const dir = runsDirOf(repoRoot);
+  const files = runFilesOf(dir);
+  if (!files.length) {
+    console.error('还没有记录，先跑一次 lint');
+    process.exit(2);
+  }
+  const file = path.join(dir, files[files.length - 1]);
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!record.metrics) record.metrics = emptyMetrics();
+  for (const { key, value } of sets) {
+    const numeric = value.trim() === '' ? NaN : Number(value);
+    const parsed = Number.isFinite(numeric) ? numeric : value;
+    if (Object.prototype.hasOwnProperty.call(record.metrics, key)) record.metrics[key] = parsed;
+    else record[key] = parsed;
+  }
+  record.pending = pendingOf(record.metrics);
+  fs.writeFileSync(file, JSON.stringify(record, null, 2) + '\n');
+  console.log(JSON.stringify(record, null, 2));
 }
 
 function main() {
@@ -218,6 +259,11 @@ function main() {
   } catch {
     console.error('--repo-root 不存在或不可读: ' + (opts.repoRoot || process.cwd()));
     process.exit(2);
+  }
+
+  if (opts.sets.length) {
+    applySets(repoRoot, opts.sets);
+    return;
   }
 
   const base = opts.base;
