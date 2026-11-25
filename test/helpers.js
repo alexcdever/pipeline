@@ -33,9 +33,14 @@ function withTempDir(fn, prefix = 'pipeline-paths-') {
 // 跑 lint.js 与跑 paths.js 的两点区别：
 // 1. 脚本用绝对路径——cwd 要留给被测仓库（不带 --repo-root 的那条用例就靠它）；
 // 2. PIPELINE_DATA_ROOT 必须指到临时目录，不设它 lint 就会往真实的系统数据目录里写记录。
+// env 与 runPaths 同一种写法：值写成 undefined 表示从子进程里删掉这个变量
+// （验「没有 SHELL 时是 null」那条就靠它——本机环境里 SHELL 可能本来就有）。
 function runLint(args, options) {
   const { cwd = repoRoot, dataRoot, env } = options || {};
   const childEnv = { ...process.env, ...(env || {}) };
+  for (const [key, value] of Object.entries(env || {})) {
+    if (value === undefined) delete childEnv[key];
+  }
   if (dataRoot === undefined) delete childEnv.PIPELINE_DATA_ROOT;
   else childEnv.PIPELINE_DATA_ROOT = dataRoot;
   const script = path.join(repoRoot, 'tools', 'lint.js');
