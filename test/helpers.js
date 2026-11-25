@@ -10,18 +10,41 @@ const { spawnSync } = require('node:child_process');
 const repoRoot = path.resolve(__dirname, '..');
 
 // 用当前这个 node 跑 tools/paths.js，cwd 固定仓库根——和人类从仓库根跑一致。
-function runPaths(args) {
-  return spawnSync(process.execPath, ['tools/paths.js', ...args], { cwd: repoRoot, encoding: 'utf8' });
+// options.env 是「额外加上」的环境变量；PIPELINE_DATA_ROOT 传 undefined 表示从子进程里删掉它，
+// 用来验「不设时行为与原来一致」。
+function runPaths(args, options) {
+  const childEnv = { ...process.env, ...((options && options.env) || {}) };
+  if (!options || !('PIPELINE_DATA_ROOT' in (options.env || {}))) delete childEnv.PIPELINE_DATA_ROOT;
+  else if (options.env.PIPELINE_DATA_ROOT === undefined) delete childEnv.PIPELINE_DATA_ROOT;
+  return spawnSync(process.execPath, ['tools/paths.js', ...args], { cwd: repoRoot, encoding: 'utf8', env: childEnv });
 }
 
 // 建一个系统临时目录，回调里随便用，结束后整个删掉（测试不留垃圾）。
-function withTempDir(fn) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-paths-'));
+// 前缀按调用方区分（paths / lint），临时目录里一眼能看出是谁留下的。
+function withTempDir(fn, prefix = 'pipeline-paths-') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   try {
     return fn(dir);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// 跑 lint.js 与跑 paths.js 的两点区别：
+// 1. 脚本用绝对路径——cwd 要留给被测仓库（不带 --repo-root 的那条用例就靠它）；
+// 2. PIPELINE_DATA_ROOT 必须指到临时目录，不设它 lint 就会往真实的系统数据目录里写记录。
+// env 与 runPaths 同一种写法：值写成 undefined 表示从子进程里删掉这个变量
+// （验「没有 SHELL 时是 null」那条就靠它——本机环境里 SHELL 可能本来就有）。
+function runLint(args, options) {
+  const { cwd = repoRoot, dataRoot, env } = options || {};
+  const childEnv = { ...process.env, ...(env || {}) };
+  for (const [key, value] of Object.entries(env || {})) {
+    if (value === undefined) delete childEnv[key];
+  }
+  if (dataRoot === undefined) delete childEnv.PIPELINE_DATA_ROOT;
+  else childEnv.PIPELINE_DATA_ROOT = dataRoot;
+  const script = path.join(repoRoot, 'tools', 'lint.js');
+  return spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8', env: childEnv });
 }
 
 // win32 用 junction（不需要管理员权限），其余平台用目录符号链接。
@@ -61,4 +84,6 @@ function hashOfRealPath(p) {
   return crypto.createHash('sha256').update(real).digest('hex').slice(0, 16);
 }
 
-module.exports = { repoRoot, runPaths, withTempDir, makeDirLink, parseStdout, git, mainWorktreeRootOf, hashOfRealPath };
+module.exports = {
+  repoRoot, runPaths, runLint, withTempDir, makeDirLink, parseStdout, git, mainWorktreeRootOf, hashOfRealPath,
+};

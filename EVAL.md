@@ -22,21 +22,68 @@ projects/<桶>/
   baseline.json            由 runs/ 滚动算出的中位数
 ```
 
+**`PIPELINE_DATA_ROOT` 是给测试用的**：设了它就顶替上面那个用户级数据目录，桶结构照旧（`<它>/projects/<桶>/`）。不设它，测试就会往真实数据目录里写记录，跟真实的任务记录混在一起。**正常使用不该设这个变量**——设了，数据就不在用户级目录里了，跨任务看基线时会找不到。
+
+## run 记录（`tools/lint.js`）
+
+`node tools/lint.js --repo-root <path> [--base <分支>] [--id <任务名>] [--set <键>=<值>]` 在**任务 worktree 里**跑：做四项确定性检查、写一份记录。它只回答「该有的东西在不在」，不回答「做得好不好」——后者仍然是审查者与人类开发者的事。
+
+四项检查（判据写死在这份文档与脚本里，别处不另立）：
+
+| 检查 `id` | 查什么 |
+|---|---|
+| `pipeline-files` | `<repoRoot>/.pipeline/` 下 `task.md`、`progress.md`、`executor.md`、`reviewer.md` 都在且非空 |
+| `scope` | `tools/scope_check.js` 的 `outOfScope` 为空（`--base` 传主分支，默认 `main`） |
+| `executor-full-test` | `executor.md` 里同时有 `task.md` 记的那条全量测试命令、和一处 `退出码` 或 `exit code` 后跟数字 |
+| `reviewer-full-test` | 同上，查 `reviewer.md` |
+
+四项全过 → 退出码 0、`verdict` 是 `ok`；任何一项不过 → 退出码 1、那一项 `ok: false` 且 `detail` 说清缺什么，其余项照常给结论。**某一项自己跑不起来**（文件读不了、`scope_check.js` 退非 0、不是 git 仓库、`--base` 指向不存在的分支）也算它不过——「没得比」不许放过。参数识别不了 → `usage:` 打到标准错误、退出码 2。
+
+记录文件名 `runs/<yyyyMMdd-HHmmss>-<task>.json`：一个任务一个文件、不追加；`<task>` 默认取当前分支名，`--id` 可覆盖。字段：
+
+| 字段 | 含义 |
+|---|---|
+| `schema` | 记录格式版本，现在是 `1` |
+| `task` / `branch` | 任务名（`--id` 或分支名）/ 实际检出的分支名 |
+| `finishedAt` | 写完记录的 ISO 时间，带时区 |
+| `skillVersion` | `SKILL.md` frontmatter 里的 `version`；找不到是 `null`，不算失败 |
+| `docHash` | `sha256(SKILL.md 全文)` 前 12 位；找不到是 `null` |
+| `lintVersion` | 检查判据的版本，现在是 `1` |
+| `env` | `platform`（`win32` / `darwin` / `linux`）、`shell`（`process.env.SHELL` 的 basename，没有就是 `null`）、`node`（如 `v22.23.2`）、`model`（恒为 `null`：脚本不知道用的是哪个模型） |
+| `sizeBucket` | 按 `changedLines` 落 `<50` / `50-500` / `>500`；算不出是 `null` |
+| `changedLines` | `git diff --shortstat <base>...HEAD` 的增删行数之和；`<base>` 不存在或 git 报错是 `null` |
+| `checks` | 四项检查，每项 `{ id, ok, detail }`，`detail` 是一句话 |
+| `metrics` | 九个指标，**初始全是 `null`**——脚本不猜这些数 |
+| `pending` | `metrics` 里现在还是 `null` 的键 |
+| `verdict` | 四项全过是 `ok`，否则 `checks-failed` |
+
+`skillVersion` 与 `docHash` 取自**脚本自己旁边**的 `SKILL.md`（`__dirname/../SKILL.md`），不是 `--repo-root` 那个仓库：lint 会被用在别人的项目上，那个仓库里没有 `SKILL.md`。
+
+**`--set <键>=<值>` 是补记指标用的**：`node tools/lint.js --repo-root <仓库> --set human_interrupts=2`。它改的是 `runs/` 里**文件名字典序最后那份**记录（前缀是时间，字典序即时间序），改完重算 `pending`。它**不新写记录**——补记是给已经写完的那一轮填数，不是又跑了一轮。`runs/` 空着的时候 `--set` 退 2、标准错误说「还没有记录，先跑一次 lint」。
+
+两条边界写死：
+
+- **键只认 `metrics` 里那九个**。`verdict`、`checks`、`schema` 这些是脚本算出来的结论，不是补记项；键不认识就退 2、标准错误说 `--set 只认指标键：<那个键>（可用的键：…）`，**整批一个字节都不写**（不是先改一半再报错）。理由是记录要供后面跨任务比基线：一个 `--set verdict=ok` 的笔误就能把 `checks-failed` 的记录洗成合格的，比出来的基线是假的。
+- **值只认十进制数字**（可带负号与小数，如 `-5`、`2.5`），其余一律按字符串原样存：`1e3`、`0x10`、` 3 `、`Infinity` 都存成字符串，空串存成空串。不用 `Number()` 猜——记录里得能分清「填了 1000」与「写错了 `1e3`」。
+- 最新那份记录不是合法 JSON 时退 2，标准错误**一行**点名那个文件、不吐栈。
+
 ## 指标口径
 
 指标名用现象本身命名，不用代号、不用比喻——写「审查者误报率」，不写任何需要解释的词。
 
-| 层 | 指标 | 定义 | 采集 |
-|---|---|---|---|
-| 1 | 人类打断次数 | 一个任务里「停下来问人类开发者」的次数 | 会话记录 |
-| 1 | 本可自决的问题 | 问的问题中，契约已有判据、本不必问的 | 人类开发者标注（不能全自动） |
-| 1 | 返工 | 人类开发者说「不对，重来」 | 会话记录 |
-| 2 | 主上下文峰值 | 单次调用最大的 prompt token | 宿主用量字段 |
-| 2 | 子主 token 比 | 所有子代理 token 合计 ÷ 主代理 token | 同上 |
-| 2 | 技能自身开销 | `SKILL.md` 加载 token ÷ 任务总 token | 可直接算 |
-| 3 | 交付前拦下的缺陷数 | 宣布完成之前被拦下的问题数：审查者拦下的 + 合并后主树复验拦下的（含注入缺陷） | 审查报告、复验记录 |
-| 3 | 逃逸缺陷 | 宣布完成之后才发现的缺陷 | 人类开发者补记 |
-| 3 | 审查者误报 | 审查报告里被人类开发者判「不是」的条数 | 人类开发者标注 |
+**最后一列的键名就是 run 记录 `metrics` 里的键**（见上面「run 记录」一节）：改名要两边一起改，记录里的键与这张表对不上时，跨任务比出来的就不是同一个指标了。
+
+| 层 | 指标 | 定义 | 采集 | 记录键名 |
+|---|---|---|---|---|
+| 1 | 人类打断次数 | 一个任务里「停下来问人类开发者」的次数 | 会话记录 | `human_interrupts` |
+| 1 | 本可自决的问题 | 问的问题中，契约已有判据、本不必问的 | 人类开发者标注（不能全自动） | `self_decidable_questions` |
+| 1 | 返工 | 人类开发者说「不对，重来」 | 会话记录 | `rework` |
+| 2 | 主上下文峰值 | 单次调用最大的 prompt token | 宿主用量字段 | `main_context_peak_tokens` |
+| 2 | 子主 token 比 | 所有子代理 token 合计 ÷ 主代理 token | 同上 | `subagent_token_ratio` |
+| 2 | 技能自身开销 | `SKILL.md` 加载 token ÷ 任务总 token | 可直接算 | `skill_overhead_ratio` |
+| 3 | 交付前拦下的缺陷数 | 宣布完成之前被拦下的问题数：审查者拦下的 + 合并后主树复验拦下的（含注入缺陷） | 审查报告、复验记录 | `defects_caught` |
+| 3 | 逃逸缺陷 | 宣布完成之后才发现的缺陷 | 人类开发者补记 | `defects_escaped` |
+| 3 | 审查者误报 | 审查报告里被人类开发者判「不是」的条数 | 人类开发者标注 | `reviewer_false_positives` |
 
 ## 三条基准
 
