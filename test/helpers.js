@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 // 仓库根：测试文件在 test/ 下，上一层就是根。用绝对路径，不依赖调用者的 cwd。
@@ -37,4 +38,27 @@ function parseStdout(result) {
   }
 }
 
-module.exports = { repoRoot, runPaths, withTempDir, makeDirLink, parseStdout };
+// 跑一条 git 命令。失败时把退出码与标准错误带进错误里，别让断言停在「状态不是 0」。
+function git(args, cwd) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  if (result.error) throw new Error('起不了 git：' + result.error.message);
+  if (result.status !== 0) {
+    throw new Error('git ' + args.join(' ') + ' 退出码 ' + result.status + '：\n' + result.stderr);
+  }
+  return result;
+}
+
+// 主工作树根：共同 .git 目录的上一级。测试自己按判据算一遍，不复用实现里的函数。
+function mainWorktreeRootOf(dir) {
+  const common = git(['rev-parse', '--git-common-dir'], dir).stdout.trim();
+  return path.dirname(path.resolve(dir, common));
+}
+
+// 「按真实路径哈希」的独立实现：用在不是 git 仓库的目录、以及主工作树根上。
+function hashOfRealPath(p) {
+  let real = fs.realpathSync(p);
+  if (process.platform === 'win32') real = real.toLowerCase();
+  return crypto.createHash('sha256').update(real).digest('hex').slice(0, 16);
+}
+
+module.exports = { repoRoot, runPaths, withTempDir, makeDirLink, parseStdout, git, mainWorktreeRootOf, hashOfRealPath };

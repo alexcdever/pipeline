@@ -9,7 +9,7 @@
 技能自己产生的数据分两处，寿命不同：
 
 - **任务寿命内的**（本次扫描结果、待审报告草稿）：进 `<worktree>/.pipeline/`，跟 worktree 一起清场。
-- **跨任务的**（逐任务记录、滚动基线）：进用户级数据目录——`%LOCALAPPDATA%\pipeline\`（Windows）、`~/Library/Application Support/pipeline/`（macOS）、`$XDG_STATE_HOME/pipeline/` 或 `~/.local/state/pipeline/`（Linux）。按仓库真实路径的哈希分桶（`tools/paths.js`），桶之间互不影响。**落点解析只走 `tools/paths.js`**——它是唯一知道「放哪」的地方，别处不自己拼路径。
+- **跨任务的**（逐任务记录、滚动基线）：进用户级数据目录——`%LOCALAPPDATA%\pipeline\`（Windows）、`~/Library/Application Support/pipeline/`（macOS）、`$XDG_STATE_HOME/pipeline/` 或 `~/.local/state/pipeline/`（Linux）。按主工作树的真实路径的哈希分桶（`tools/paths.js`）：同一个仓库的所有 worktree 共用一个桶，在 worktree 里写的数据主工作树读得到，不同仓库的桶互不影响。**落点解析只走 `tools/paths.js`**——它是唯一知道「放哪」的地方，别处不自己拼路径。
 
 **项目目录零改动**：不建目录、不改 `.gitignore`、不进提交——理由与「临时文件」一节相同：放进别人的仓库就可能被 `git add -A` 捡走。
 
