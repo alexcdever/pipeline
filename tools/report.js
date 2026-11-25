@@ -164,9 +164,79 @@ function judgeEscapedDefects(windowEntries) {
   };
 }
 
+// 最近几份「参与判定」的记录：先按时间线取最后 N 份，其中有一份不完整就整条判不了——
+// 不完整记录占着时间线上的位置，我们不知道那一轮发生了什么，连续性到此为止。
+function lastCompleteEntries(entries, count) {
+  const recent = entries.slice(-count);
+  if (recent.length < count) return null;
+  if (recent.some((entry) => incompleteReasonOf(entry.record) !== null)) return null;
+  return recent;
+}
+
+// 规则连续违反：最近 3 份里同一个 check id 都存在且都是 ok:false → 命中。
+// 哪一份缺这一项、或有一份是 ok:true，都不算——只报「同一条规则连着三次都不合格」。
+function judgeRuleViolations(entries) {
+  const recent = lastCompleteEntries(entries, CONTINUOUS_COUNT);
+  if (recent === null) return [];
+  const idsOf = (record) => new Set((Array.isArray(record.checks) ? record.checks : [])
+    .map((check) => check && check.id).filter(Boolean));
+  const failing = (record, id) => (Array.isArray(record.checks) ? record.checks : [])
+    .some((check) => check && check.id === id && check.ok === false);
+  const common = [...idsOf(recent[0].record)].filter((id) => recent.every((entry) => idsOf(entry.record).has(id)));
+  return common.filter((id) => recent.every((entry) => failing(entry.record, id))).map((id) => ({
+    signal: '规则连续违反',
+    criterion: '最近 ' + CONTINUOUS_COUNT + ' 份记录的 checks 里同一项都是 ok:false（' + id + '）',
+    value: '连续 ' + CONTINUOUS_COUNT + ' 份不合格',
+    evidence: evidenceOf(recent),
+    attribution: '规则不可执行 / 文档自相矛盾',
+    fields: {
+      rule_id: id,
+      consecutive_tasks: CONTINUOUS_COUNT,
+      skill_version: recent[CONTINUOUS_COUNT - 1].record.skillVersion || null,
+      doc_hash: recent[CONTINUOUS_COUNT - 1].record.docHash || null,
+      lint_version: recent[CONTINUOUS_COUNT - 1].record.lintVersion || null,
+      platform: recent[CONTINUOUS_COUNT - 1].record.env ? recent[CONTINUOUS_COUNT - 1].record.env.platform : null,
+      shell: recent[CONTINUOUS_COUNT - 1].record.env ? recent[CONTINUOUS_COUNT - 1].record.env.shell : null,
+      model: recent[CONTINUOUS_COUNT - 1].record.env ? recent[CONTINUOUS_COUNT - 1].record.env.model : null,
+      size_bucket: recent[CONTINUOUS_COUNT - 1].record.sizeBucket || null,
+    },
+  }));
+}
+
+// 困惑（本可自决的问）：EVAL.md 原话是「同类别 ≥3 次」，记录里没有「类别」这个维度，
+// 退一步按「连续 3 个任务都有这种问」判——按窗口合计判会一有摩擦就报。
+function judgeConfusion(entries) {
+  const recent = lastCompleteEntries(entries, CONTINUOUS_COUNT);
+  if (recent === null) return null;
+  const values = recent.map((entry) => metricOf(entry.record, 'self_decidable_questions'));
+  if (values.some((value) => value === null || value < 1)) return null;
+  return {
+    signal: '困惑（本可自决的问）',
+    criterion: '最近 ' + CONTINUOUS_COUNT + ' 个任务都有本可自决的问（EVAL.md 的「同类别 ≥3 次」退让成「连续 3 个任务」）',
+    value: values.join('、'),
+    evidence: evidenceOf(recent),
+    attribution: '契约缺判据',
+    fields: {
+      rule_id: 'self_decidable_questions',
+      consecutive_tasks: CONTINUOUS_COUNT,
+      skill_version: recent[CONTINUOUS_COUNT - 1].record.skillVersion || null,
+      doc_hash: recent[CONTINUOUS_COUNT - 1].record.docHash || null,
+      lint_version: recent[CONTINUOUS_COUNT - 1].record.lintVersion || null,
+      platform: recent[CONTINUOUS_COUNT - 1].record.env ? recent[CONTINUOUS_COUNT - 1].record.env.platform : null,
+      shell: recent[CONTINUOUS_COUNT - 1].record.env ? recent[CONTINUOUS_COUNT - 1].record.env.shell : null,
+      model: recent[CONTINUOUS_COUNT - 1].record.env ? recent[CONTINUOUS_COUNT - 1].record.env.model : null,
+      size_bucket: recent[CONTINUOUS_COUNT - 1].record.sizeBucket || null,
+    },
+  };
+}
+
 // 判据与归因指向写死在 EVAL.md「上报判定」；这里只放判与不判。
-function judge(windowEntries) {
-  const hits = [judgeEscapedDefects(windowEntries)].filter(Boolean);
+function judge(windowEntries, timeline) {
+  const hits = [
+    ...judgeRuleViolations(timeline),
+    judgeConfusion(timeline),
+    judgeEscapedDefects(windowEntries),
+  ].filter(Boolean);
   return { hits, unjudgeable: [] };
 }
 
@@ -296,7 +366,7 @@ function main() {
   const finished = window.map((record) => Date.parse(record.finishedAt));
   const span = finished.length ? (Math.max(...finished) - Math.min(...finished)) / DAY_MS : null;
 
-  const judged = judge(windowEntries);
+  const judged = judge(windowEntries, entries);
   const hits = judged.hits;
   const report = renderReport({
     hits,
