@@ -154,17 +154,8 @@ function judgeEscapedDefects(windowEntries) {
     value: offending.map((entry) => entry.name + '：' + metricOf(entry.record, 'defects_escaped')).join('；'),
     evidence: evidenceOf(offending),
     attribution: '审查或主树复验有洞',
-    fields: {
-      rule_id: 'defects_escaped',
-      ratio: offending.length,
-      skill_version: offending[0].record.skillVersion || null,
-      doc_hash: offending[0].record.docHash || null,
-      lint_version: offending[0].record.lintVersion || null,
-      platform: offending[0].record.env ? offending[0].record.env.platform : null,
-      shell: offending[0].record.env ? offending[0].record.env.shell : null,
-      model: offending[0].record.env ? offending[0].record.env.model : null,
-      size_bucket: offending[0].record.sizeBucket || null,
-    },
+    fields: Object.assign({ rule_id: 'defects_escaped', ratio: offending.length },
+      envFieldsOf(offending[offending.length - 1].record)),
   };
 }
 
@@ -193,17 +184,8 @@ function judgeRuleViolations(entries) {
     value: '连续 ' + CONTINUOUS_COUNT + ' 份不合格',
     evidence: evidenceOf(recent),
     attribution: '规则不可执行 / 文档自相矛盾',
-    fields: {
-      rule_id: id,
-      consecutive_tasks: CONTINUOUS_COUNT,
-      skill_version: recent[CONTINUOUS_COUNT - 1].record.skillVersion || null,
-      doc_hash: recent[CONTINUOUS_COUNT - 1].record.docHash || null,
-      lint_version: recent[CONTINUOUS_COUNT - 1].record.lintVersion || null,
-      platform: recent[CONTINUOUS_COUNT - 1].record.env ? recent[CONTINUOUS_COUNT - 1].record.env.platform : null,
-      shell: recent[CONTINUOUS_COUNT - 1].record.env ? recent[CONTINUOUS_COUNT - 1].record.env.shell : null,
-      model: recent[CONTINUOUS_COUNT - 1].record.env ? recent[CONTINUOUS_COUNT - 1].record.env.model : null,
-      size_bucket: recent[CONTINUOUS_COUNT - 1].record.sizeBucket || null,
-    },
+    fields: Object.assign({ rule_id: id, consecutive_tasks: CONTINUOUS_COUNT },
+      envFieldsOf(recent[CONTINUOUS_COUNT - 1].record)),
   }));
 }
 

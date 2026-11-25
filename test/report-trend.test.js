@@ -87,6 +87,42 @@ test('峰值 1600 但跨度只有 3 天：退 0、写「趋势基线未启用，
   });
 });
 
+// 界面上「跑满两周」是 ≥14 天：正好 14 天算攒够。差一天就退一层。
+test('跨度正好 14 天：趋势基线已启用，1600 照命中（「攒满两周」含第 14 天）', () => {
+  withTempDir((dir) => {
+    const repo = makeReportRepo(dir);
+    const dataRoot = path.join(dir, 'data');
+    // 0、3、6、9、12、14 天：跨度正好 14 天，6 个样本，中位数 1000。
+    const offsets = [0, 3, 6, 9, 12, 14];
+    const entries = offsets.map((offset, i) => ({
+      name: nameOf(offset),
+      record: record({ finishedAt: isoAt(offset), metrics: { main_context_peak_tokens: i === 3 ? 1600 : 1000 } }),
+    }));
+    writeRuns(dataRoot, repo, entries);
+    const { result, text, baseline } = reportOf(dataRoot, repo);
+    assert.strictEqual(baseline.trendBaseline.enabled, true, '正好 14 天该算攒够：' + JSON.stringify(baseline.trendBaseline));
+    assert.strictEqual(result.status, 1, '攒够了却没判超支；退出码 ' + result.status + '\n' + text);
+    assert.match(sectionOf(text, '命中要上报的信号'), /主上下文超支/, '14 天该判超支：\n' + text);
+  });
+});
+
+test('跨度 13 天：还差 1 天，不判超支', () => {
+  withTempDir((dir) => {
+    const repo = makeReportRepo(dir);
+    const dataRoot = path.join(dir, 'data');
+    const offsets = [0, 3, 6, 9, 11, 13];
+    const entries = offsets.map((offset, i) => ({
+      name: nameOf(offset),
+      record: record({ finishedAt: isoAt(offset), metrics: { main_context_peak_tokens: i === 3 ? 1600 : 1000 } }),
+    }));
+    writeRuns(dataRoot, repo, entries);
+    const { result, text, baseline } = reportOf(dataRoot, repo);
+    assert.strictEqual(baseline.trendBaseline.enabled, false, '13 天还不够两周：' + JSON.stringify(baseline.trendBaseline));
+    assert.match(baseline.trendBaseline.reason, /还差 1 天（跨度 13 天）/, '原因格式不对：' + baseline.trendBaseline.reason);
+    assert.strictEqual(result.status, 0, '攒不够就不该判；退出码 ' + result.status + '\n' + text);
+  });
+});
+
 test('中位数：偶数个样本取中间两个的算术平均（.5 也照写）', () => {
   withTempDir((dir) => {
     const repo = makeReportRepo(dir);
