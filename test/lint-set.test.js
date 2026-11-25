@@ -35,7 +35,7 @@ test('--set human_interrupts=2：值变成数字 2，pending 里不再有它', (
     assert.strictEqual(record.metrics.human_interrupts, 2);
     assert.strictEqual(typeof record.metrics.human_interrupts, 'number', '值应当按数字解析');
     assert.ok(!record.pending.includes('human_interrupts'), 'pending 里还有它：' + record.pending);
-    assert.strictEqual(record.pending.length, 8);
+    assert.strictEqual(record.pending.length, 9);
   });
 });
 
@@ -53,7 +53,7 @@ test('--set 连跑两次改不同的键：pending 逐次缩小', () => {
     const record = readRecord(runsDir, name);
     assert.strictEqual(record.metrics.rework, 1);
     assert.strictEqual(record.metrics.defects_caught, 3);
-    assert.strictEqual(record.pending.length, 7);
+    assert.strictEqual(record.pending.length, 8);
   });
 });
 

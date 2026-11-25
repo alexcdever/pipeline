@@ -20,6 +20,10 @@ const OVERRUN_FACTOR = 1.5;
 const FALSE_POSITIVE_LIMIT = 0.3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// 趋势基线判的是「主上下文峰值」这条趋势攒没攒够（EVAL.md「先跑满两周攒基线再启用」）。
+// baseline.json 只有一条 trendBaseline，所以样本条件按这条指标算；别的指标样本不足时中位数是 null，自然不判。
+const TREND_METRIC = 'main_context_peak_tokens';
+
 // 上报内容白名单（EVAL.md「上报内容白名单」）：报告的「上报字段」一节只能有这些键。
 const REPORT_KEYS = [
   'rule_id', 'consecutive_tasks', 'ratio', 'skill_version', 'doc_hash', 'lint_version',
@@ -230,25 +234,109 @@ function judgeConfusion(entries) {
   };
 }
 
+// 上报字段里的「这一轮环境」：键全部来自 EVAL.md 白名单，多的一个不写。
+function envFieldsOf(record) {
+  const env = record && record.env ? record.env : {};
+  return {
+    skill_version: record.skillVersion || null,
+    doc_hash: record.docHash || null,
+    lint_version: record.lintVersion || null,
+    platform: env.platform || null,
+    shell: env.shell || null,
+    model: env.model || null,
+    size_bucket: record.sizeBucket || null,
+  };
+}
+
+// 趋势基线：跨度 ≥14 天 且 这条指标的样本 ≥5，两条同时成立才算攒够。
+// 没攒够就把差什么写清楚——差几天、差几份，别只说「未启用」。
+function trendBaselineOf(spanDays, sampleCount) {
+  const days = spanDays === null ? 0 : spanDays;
+  const gaps = [];
+  if (days < TREND_MIN_DAYS) gaps.push('还差 ' + num(TREND_MIN_DAYS - days) + ' 天（跨度 ' + num(days) + ' 天）');
+  if (sampleCount < MIN_SAMPLES) gaps.push('还差 ' + (MIN_SAMPLES - sampleCount) + ' 份样本（样本 ' + sampleCount + ' 份）');
+  if (!gaps.length) return { enabled: true, reason: '已启用' };
+  return { enabled: false, reason: gaps.join('、') };
+}
+
+// 主上下文超支：单份 main_context_peak_tokens > 中位数的 1.5 倍（严格大于，1500 对 1000 不算）。
+// 趋势基线没启用、或中位数是 null（样本不足）→ 不判，别拿三四份记录就喊超支。
+function judgeContextOverrun(windowEntries, median, trendEnabled) {
+  if (!trendEnabled || median === null) return null;
+  const threshold = median * OVERRUN_FACTOR;
+  const offending = windowEntries.filter((entry) => {
+    const value = metricOf(entry.record, TREND_METRIC);
+    return value !== null && value > threshold;
+  });
+  if (!offending.length) return null;
+  const last = offending[offending.length - 1];
+  return {
+    signal: '主上下文超支',
+    criterion: '单份 ' + TREND_METRIC + ' 严格大于该指标中位数的 ' + OVERRUN_FACTOR + ' 倍（中位数 ' +
+      num(median) + '，阈值 ' + num(threshold) + '）',
+    value: offending.map((entry) => entry.name + '：' + metricOf(entry.record, TREND_METRIC)).join('；'),
+    evidence: evidenceOf(offending),
+    attribution: '技能自身开销',
+    fields: Object.assign({
+      rule_id: TREND_METRIC,
+      ratio: Math.round((Math.max(...offending.map((entry) => metricOf(entry.record, TREND_METRIC))) / median) * 100) / 100,
+    }, envFieldsOf(last.record)),
+  };
+}
+
+// 审查者误报：窗口内 reviewer_false_positives 合计 ÷ reviewer_findings 合计 > 0.3 → 命中。
+// 分母是 0 或没有 → 这个率根本算不出来：不命中，但写进「判不了」，别让人当成「这一轮看了没问题」。
+function judgeFalsePositives(windowEntries) {
+  const sumOf = (key) => windowEntries
+    .reduce((total, entry) => total + (metricOf(entry.record, key) || 0), 0);
+  const findings = sumOf('reviewer_findings');
+  const falsePositives = sumOf('reviewer_false_positives');
+  if (findings <= 0) {
+    return {
+      hit: null,
+      unjudgeable: [['审查者误报', '窗口内 reviewer_findings 合计是 0 或者没有这个数，分母算不出来（分子 ' +
+        falsePositives + '）——这个率这一轮不判']],
+    };
+  }
+  const ratio = falsePositives / findings;
+  if (ratio <= FALSE_POSITIVE_LIMIT) return { hit: null, unjudgeable: [] };
+  return {
+    hit: {
+      signal: '审查者误报',
+      criterion: '窗口内 reviewer_false_positives 合计 ÷ reviewer_findings 合计 > ' + FALSE_POSITIVE_LIMIT +
+        '（' + falsePositives + ' ÷ ' + findings + '）',
+      value: Math.round(ratio * 1000) / 1000,
+      evidence: evidenceOf(windowEntries.filter((entry) => (metricOf(entry.record, 'reviewer_false_positives') || 0) > 0)),
+      attribution: '规则在消耗人类开发者注意力',
+      fields: Object.assign({ rule_id: 'reviewer_false_positives', ratio: Math.round(ratio * 1000) / 1000 },
+        envFieldsOf(windowEntries[windowEntries.length - 1].record)),
+    },
+    unjudgeable: [],
+  };
+}
+
 // 判据与归因指向写死在 EVAL.md「上报判定」；这里只放判与不判。
-function judge(windowEntries, timeline) {
+function judge(windowEntries, timeline, medians, trend) {
+  const falsePositives = judgeFalsePositives(windowEntries);
   const hits = [
     ...judgeRuleViolations(timeline),
     judgeConfusion(timeline),
     judgeEscapedDefects(windowEntries),
+    judgeContextOverrun(windowEntries, medians[TREND_METRIC], trend.enabled),
+    falsePositives.hit,
   ].filter(Boolean);
-  return { hits, unjudgeable: [] };
+  return { hits, unjudgeable: falsePositives.unjudgeable };
 }
 
 function renderReport(state) {
-  const { hits, unjudgeable, window, incomplete, span } = state;
+  const { hits, unjudgeable, window, incomplete, span, trend } = state;
   const lines = [];
   lines.push('# 跨任务报告');
   lines.push('');
   lines.push(...sectionConclusion(hits));
   lines.push(...sectionHits(hits));
   lines.push(...sectionUnjudgeable(unjudgeable));
-  lines.push(...sectionBaseline(window, span));
+  lines.push(...sectionBaseline(window, span, trend));
   lines.push(...sectionIncomplete(incomplete));
   lines.push(...sectionReportFields(hits));
   return lines.join('\n') + '\n';
@@ -274,10 +362,12 @@ function sectionUnjudgeable(rows) {
   return ['## 判不了的信号', '', ...table(['信号', '为什么判不了'], rows.map((row) => [row[0], row[1]])), ''];
 }
 
-function sectionBaseline(window, span) {
+function sectionBaseline(window, span, trend) {
   const lines = ['## 基线状态', ''];
   lines.push('- 窗口：' + (window.from ? window.from + ' → ' + window.to : '空') + '，共 ' + window.records.length + ' 份');
   lines.push('- 跨度：' + (span === null ? '—' : num(span) + ' 天'));
+  // 没启用就把差什么念出来（差几天、差几份），别只写「未启用」让人自己猜。
+  lines.push(trend.enabled ? '- 趋势基线已启用，超支判据生效。' : '- 趋势基线未启用，' + trend.reason + '——攒够再判超支。');
   lines.push('');
   lines.push(...table(['指标', '中位数', '样本数'],
     METRIC_KEYS.map((key) => [key, window.medians[key] === null ? '样本不足' : num(window.medians[key]), window.samples[key]])));
@@ -312,6 +402,28 @@ function sectionReportFields(hits) {
     lines.push('');
   }
   return lines;
+}
+
+// baseline.json 每次跑都重写：它记的是「此刻的滚动基线」，攒着的旧值没有意义。
+// 形状钉死在 task.md，键名与 METRIC_KEYS 同序——下一轮的脚本要能直接读。
+function writeBaseline(repoRoot, window, medians, samples, trend) {
+  const file = path.join(paths.projectDir(repoRoot), 'baseline.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const metrics = {};
+  for (const key of METRIC_KEYS) metrics[key] = { median: medians[key], samples: samples[key] };
+  const baseline = {
+    schema: 1,
+    updatedAt: new Date().toISOString(),
+    window: {
+      records: WINDOW_SIZE,
+      from: window.from,
+      to: window.to,
+    },
+    metrics,
+    trendBaseline: { enabled: trend.enabled, reason: trend.reason },
+  };
+  fs.writeFileSync(file, JSON.stringify(baseline, null, 2) + '\n');
+  return file;
 }
 
 function writeReport(repoRoot, text) {
@@ -363,10 +475,13 @@ function main() {
     samples[key] = values.length;
     medians[key] = medianOf(values);
   }
+  // 跨度取整天：14 天是「跑满两周」的意思，半天不该算成 0.5 天。
+  // 用 Math.round 是因为夏令时那天只有 23 小时，除下来会差一点点。
   const finished = window.map((record) => Date.parse(record.finishedAt));
-  const span = finished.length ? (Math.max(...finished) - Math.min(...finished)) / DAY_MS : null;
+  const span = finished.length ? Math.round((Math.max(...finished) - Math.min(...finished)) / DAY_MS) : null;
 
-  const judged = judge(windowEntries, entries);
+  const trend = trendBaselineOf(span, samples[TREND_METRIC]);
+  const judged = judge(windowEntries, entries, medians, trend);
   const hits = judged.hits;
   const report = renderReport({
     hits,
@@ -380,13 +495,21 @@ function main() {
     },
     incomplete,
     span,
+    trend,
   });
 
+  writeBaseline(repoRoot, {
+    from: window.length ? window[0].finishedAt : null,
+    to: window.length ? window[window.length - 1].finishedAt : null,
+  }, medians, samples, trend);
   writeReport(repoRoot, report);
   console.log(report);
   process.exit(hits.length ? 1 : 0);
 }
 
-module.exports = { METRIC_KEYS, REPORT_KEYS, WINDOW_SIZE, CONTINUOUS_COUNT, MIN_SAMPLES, TREND_MIN_DAYS, parseArgs, medianOf };
+module.exports = {
+  METRIC_KEYS, REPORT_KEYS, WINDOW_SIZE, CONTINUOUS_COUNT, MIN_SAMPLES, TREND_MIN_DAYS,
+  TREND_METRIC, parseArgs, medianOf, trendBaselineOf,
+};
 
 if (require.main === module) main();
