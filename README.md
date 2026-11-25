@@ -16,8 +16,8 @@
 | `GLOSSARY.md` | 术语表 |
 | `FLAKY.md` | 不稳定测试排除清单的**模板**：用途、移出日期的含义、四列格式、判定方法、时限到期后会发生什么。第一次真的移出时才复制进项目，位置跟着测试代码走 |
 | `templates/` | 派发材料与 `task.md` 的模板：`task.md` 上段 12 字段占位符、派发材料三层各一节。复制后填空，不靠记性枚举 |
-| `tools/` | Node.js 确定性工具：`wait_check`（等待判定）、`scope_check`（范围核对集合差）、`residual_scan`（四源盘点）、`cleanup`（保序清场）。零依赖 |
-| `test/` | 回归测试，平铺一层、文件名 `*.test.js`。**现在只覆盖 `tools/paths.js`**——`cleanup`、`residual_scan`、`scope_check`、`wait_check` 这四个还没有测试，改坏它们不会有东西报警。跑法见下面「本仓库自己的测试」 |
+| `tools/` | Node.js 确定性工具：`wait_check`（等待判定）、`scope_check`（范围核对集合差）、`residual_scan`（四源盘点）、`cleanup`（保序清场）、`paths`（数据落点）、`lint`（收尾检查 + run 记录）。零依赖 |
+| `test/` | 回归测试，平铺一层、文件名 `*.test.js`。**现在覆盖 `tools/paths.js` 与 `tools/lint.js`**——`cleanup`、`residual_scan`、`scope_check`、`wait_check` 这四个还没有测试，改坏它们不会有东西报警。夹具与共用小工具是 `test/helpers.js`、`test/lint-fixture.js`、`test/fixtures/`（文件名都不带 `.test`，不进 glob）。跑法见下面「本仓库自己的测试」 |
 | `MIGRATION.md` | 从前一版（带 `pipeline_tools` 的那版）迁过来的一次性清理清单。**不是契约的一部分** |
 | `EVAL.md` | 评估口径：技能自身的数据落在哪、指标叫什么、什么叫异常、什么要上报。**只有本地这半，上报通道是下一步**；只管口径，时机归 `SKILL.md` |
 
@@ -37,9 +37,23 @@
 
 **但那道检查挂在哪里、长什么样，本技能不做规定。** 契约只写「必须机器强制」；六条判据、分层（快速集合/全量集合）、push 检查怎么验证它真能拦，都收在同目录的 `TESTING.md` 里。
 
+## 收尾检查：`tools/lint.js`
+
+任务收尾时，用一个确定性命令把「这一轮该有的东西在不在」查一遍，并把这一轮落成一份记录：
+
+```
+node tools/lint.js --repo-root <worktree 路径> [--base <主分支>] [--id <任务名>] [--set <键>=<值>]
+```
+
+四项检查：`.pipeline/` 四文件齐且非空、`scope_check.js` 的 `outOfScope` 为空、`executor.md` 与 `reviewer.md` 各记了全量测试命令与退出码。全过退 0，任何一项不过退 1（那一项 `ok: false`，`detail` 说清缺什么），参数识别不了退 2。
+
+记录写到 `tools/paths.js` 算出的那个桶目录下的 `runs/`，文件名 `<时间>-<任务名>.json`：`task`/`branch`/`finishedAt`/`skillVersion`/`docHash`/`lintVersion`/`env`/`sizeBucket`/`changedLines`/`checks`/`metrics`/`pending`/`verdict`。九个指标脚本不猜、初始全是 `null`，事后用 `--set human_interrupts=2` 这样的参数补进最新那份记录里（**不新写记录**）。字段口径见 `EVAL.md`「run 记录」，用法细节见 `tools/README.md`。
+
+**`PIPELINE_DATA_ROOT` 是给测试用的**：设了它就顶替用户级数据目录（桶结构照旧），测试才不会往真实数据目录里写记录。**正常使用不该设**——设了，跨任务看基线时会找不到数据。
+
 ## 本仓库自己的测试
 
-现在只有 `tools/paths.js` 有回归测试，放在 `test/`；`tools/` 下另外四个脚本还没有。从仓库根跑：
+现在 `tools/paths.js` 与 `tools/lint.js` 有回归测试，放在 `test/`；`tools/` 下另外四个脚本还没有。从仓库根跑：
 
 ```
 node --test "test/*.test.js"
@@ -47,7 +61,7 @@ node --test "test/*.test.js"
 
 只用 `node:test` 与 `node:assert`，零依赖，不需要 `package.json`。**看 `# tests` 与 `# fail`，不要只看退出码**：这个 glob 一个文件都没匹配到时，Node 会退 0 并打印 `# tests 0`。
 
-测试不在仓库里建任何东西，跑完 `git status` 应当还是干净的。仓库外它写两处，都是自己建、自己删：系统临时目录（临时仓库、临时 worktree、指向本仓库的 junction），以及系统数据目录 `pipeline\projects\` 下按临时目录算出的那个桶目录（`--ensure` 那条测试要验它真能建出来；落点见 `EVAL.md`）。
+测试不在仓库里建任何东西，跑完 `git status` 应当还是干净的。仓库外它写两处，都是自己建、自己删：系统临时目录（临时仓库、临时 worktree、指向本仓库的 junction、`PIPELINE_DATA_ROOT` 指的假数据目录），以及系统数据目录 `pipeline\projects\` 下按临时目录算出的那个桶目录（`--ensure` 那条测试要验它真能建出来；落点见 `EVAL.md`）。`lint.js` 的测试一律把 `PIPELINE_DATA_ROOT` 指到临时目录，**不碰真实数据目录**。
 
 ## 出处
 
