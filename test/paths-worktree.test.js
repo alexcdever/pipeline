@@ -41,3 +41,13 @@ test('临时仓库与它的 worktree 算出同一个 projectDir，且桶按主�
     assert.strictEqual(fromMain.bucket, hashOfRealPath(main));
   });
 });
+
+test('本仓库这个 worktree 的 bucket 与主工作树相同', () => {
+  const mainRoot = mainWorktreeRootOf(repoRoot);
+  const here = parseStdout(runPaths(['--repo-root', repoRoot]));
+  const fromMain = parseStdout(runPaths(['--repo-root', mainRoot]));
+  assert.strictEqual(here.bucket, fromMain.bucket,
+    'worktree 的桶与主工作树不同：' + here.bucket + ' vs ' + fromMain.bucket);
+  assert.strictEqual(here.projectDir, fromMain.projectDir);
+  assert.strictEqual(fromMain.bucket, hashOfRealPath(mainRoot));
+});
