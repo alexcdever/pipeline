@@ -114,8 +114,9 @@ function encode(text) {
   return encodeURIComponent(text);
 }
 
+// 标题也带 rule_id：只在正文截断的话，长值会从标题这一路原样漏进链接。
 function titleOf(hit) {
-  return '[pipeline] ' + hit.signal + (hit.fields.rule_id ? '：' + hit.fields.rule_id : '');
+  return '[pipeline] ' + hit.signal + (hit.fields.rule_id ? '：' + renderValue('rule_id', hit.fields.rule_id) : '');
 }
 
 function bodyOf(hit, fingerprint) {

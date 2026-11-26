@@ -35,6 +35,20 @@ test('rule_id 超过 200 字符：正文里同样截断并留「（截断）」'
   });
 });
 
+// 标题里也带 rule_id：只在正文截断的话，长值会从标题这一路原样漏进链接。
+test('rule_id 超长时标题里也截断', () => {
+  withTempDir((dir) => {
+    const repo = makeIssueRepo(dir, 'git@github.com:acme/widgets.git');
+    const dataRoot = path.join(dir, 'data');
+    writeReportText(dataRoot, repo, reportTextOf([hitOf('规则连续违反', { rule_id: LONG })]));
+    const result = runIssue(['--repo-root', repo], { dataRoot });
+
+    const url = urlLineOf(result.stdout);
+    assert.strictEqual(url.includes(encodeURIComponent(LONG)), false, '标题里还是完整长值：' + url);
+    assert.ok(paramsOf(url).title.includes('裁'.repeat(200) + '（截断）'), '标题没截断：' + paramsOf(url).title);
+  });
+});
+
 test('没超过 200 字符的值不截断、不留标记', () => {
   withTempDir((dir) => {
     const exact = '裁'.repeat(200);
