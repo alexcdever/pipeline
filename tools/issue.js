@@ -4,7 +4,10 @@
 // 退出码: 0 没有新草稿 / 1 生成了新草稿 / 2 用法错误、没有报告、报告坏了、记账坏了、取不到仓库
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 const paths = require('./paths');
+const { REPORT_KEYS } = require('./report');
 
 const USAGE = 'usage: node tools/issue.js --repo-root <path> [--repo <owner/name>] [--force]';
 
@@ -37,6 +40,102 @@ function latestReportFile(reportsDir) {
   return reports.length ? path.join(reportsDir, reports[reports.length - 1]) : null;
 }
 
+// 报告里「## 命中要上报的信号」那张表：信号 → 判据。它是给人看的归因，
+// 拿到就写进草稿，拿不到（表被改坏、节被删）就整节省略，不拿它当解析失败。
+function criteriaOf(lines) {
+  const criteria = new Map();
+  const start = lines.findIndex((line) => line === '## 命中要上报的信号');
+  if (start === -1) return criteria;
+  let end = lines.findIndex((line, i) => i > start && line.startsWith('## '));
+  if (end === -1) end = lines.length;
+  for (const line of lines.slice(start + 1, end)) {
+    if (!line.startsWith('| ') || line.startsWith('| 信号 ') || line.startsWith('|---')) continue;
+    const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
+    if (cells.length >= 2 && cells[0] && cells[1]) criteria.set(cells[0], cells[1]);
+  }
+  return criteria;
+}
+
+// 「## 上报字段」一节：每条命中是「### 命中 <n>：<信号>」加若干「- <键>: <值>」行。
+// 报告是 Windows 上写的，\r\n 与 \n 都要认。
+function parseHits(text) {
+  const lines = text.split(/\r?\n/);
+  const hits = [];
+  let current = null;
+  let inSection = false;
+  for (const line of lines) {
+    if (line.startsWith('## ')) {
+      inSection = line.trim() === '## 上报字段';
+      current = null;
+      continue;
+    }
+    if (!inSection) continue;
+    const heading = /^### 命中 \d+：(.+)$/.exec(line);
+    if (heading) {
+      current = { signal: heading[1].trim(), fields: {} };
+      hits.push(current);
+      continue;
+    }
+    if (current === null) continue;
+    const field = /^- ([A-Za-z_][A-Za-z0-9_]*): (.*)$/.exec(line);
+    if (field) current.fields[field[1]] = field[2];
+  }
+  const criteria = criteriaOf(lines);
+  for (const hit of hits) hit.criterion = criteria.get(hit.signal) || null;
+  return hits;
+}
+
+// 指纹：同一条命中跨报告、跨机器只该有一份草稿。信号与字段一起算，
+// 键按字典序排——报告的字段顺序变了不算新命中。
+function fingerprintOf(hit) {
+  const lines = Object.keys(hit.fields).sort().map((key) => '- ' + key + ': ' + hit.fields[key]);
+  return crypto.createHash('sha256').update(hit.signal + '\n' + lines.join('\n')).digest('hex').slice(0, 8);
+}
+
+// 严格百分号编码：空格是 %20 不是 +，+ 自己也要编成 %2B。
+// 不用 URLSearchParams——它把空格写成 +，还会把若干字符留成原样。
+function encode(text) {
+  return encodeURIComponent(text);
+}
+
+function titleOf(hit) {
+  return '[pipeline] ' + hit.signal + (hit.fields.rule_id ? '：' + hit.fields.rule_id : '');
+}
+
+function bodyOf(hit, fingerprint) {
+  const lines = ['这份草稿由 pipeline 的 tools/issue.js 生成，人确认后才发', '', '## 字段', ''];
+  for (const [key, value] of Object.entries(hit.fields)) lines.push('- ' + key + ': ' + value);
+  lines.push('');
+  if (hit.criterion) {
+    lines.push('## 判据', '', hit.criterion, '');
+  }
+  lines.push('<!-- fingerprint: ' + fingerprint + ' -->');
+  return lines.join('\n');
+}
+
+// 预填链接。整条 URL 有长度上限，超了 GitHub 只会回一个 414，所以宁可在这里当场炸，
+// 也不让人点开一个打不开的链接——错误里点名是哪条命中。
+function urlOf(slug, hit, fingerprint) {
+  const url = 'https://github.com/' + slug + '/issues/new?title=' + encode(titleOf(hit)) +
+    '&body=' + encode(bodyOf(hit, fingerprint));
+  if (Buffer.byteLength(url, 'utf8') >= URL_LIMIT) {
+    throw new Error('预填链接超过 ' + URL_LIMIT + ' 字节：' + hit.signal);
+  }
+  return url;
+}
+
+const URL_LIMIT = 8192;
+
+// 仓库 slug 取自 origin 远端：URL 得指到人真能点开的地方，猜一个或写死一个都是错的。
+// 取不到就返回 null，由调用方退 2——生成一条点不开的链接比不生成更糟。
+function repoSlugOf(repoRoot) {
+  const result = spawnSync('git', ['-C', repoRoot, 'remote', 'get-url', 'origin'], { encoding: 'utf8' });
+  if (result.error || result.status !== 0) return null;
+  const remote = String(result.stdout).trim();
+  const ssh = /^git@github\.com:([^/]+)\/([^/]+?)(?:\.git)?$/.exec(remote);
+  return ssh ? ssh[1] + '/' + ssh[2] : null;
+}
+
 function main() {
   const parsed = parseArgs(process.argv.slice(2));
   if (parsed.error) {
@@ -60,9 +159,22 @@ function main() {
     process.exit(2);
   }
 
-  process.exit(0);
+  const slug = repoSlugOf(repoRoot);
+  if (slug === null) {
+    console.error('取不到 GitHub 仓库：origin 远端不是 GitHub 地址，也没有给 --repo');
+    process.exit(2);
+  }
+
+  const hits = parseHits(fs.readFileSync(reportFile, 'utf8'));
+  for (const hit of hits) {
+    const fingerprint = fingerprintOf(hit);
+    console.log(urlOf(slug, hit, fingerprint));
+  }
+  process.exit(hits.length ? 1 : 0);
 }
 
-module.exports = { USAGE, parseArgs, latestReportFile };
+module.exports = {
+  USAGE, URL_LIMIT, parseArgs, latestReportFile, parseHits, fingerprintOf, titleOf, bodyOf, urlOf, repoSlugOf,
+};
 
 if (require.main === module) main();
