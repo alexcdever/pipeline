@@ -89,6 +89,18 @@ function parseHits(text) {
   return hits;
 }
 
+// 字段必须落在 EVAL.md「上报内容白名单」里：代码、路径、prompt 不能从这个口子漏出去。
+// 越界时当场退 2 而不是跳过那个键——跳过等于把一份残缺的草稿当成完整的发出去。
+function checkWhitelist(hits) {
+  for (const hit of hits) {
+    for (const key of Object.keys(hit.fields)) {
+      if (!REPORT_KEYS.includes(key)) {
+        throw new Error('上报字段越出白名单：' + hit.signal + ' 里有 ' + key);
+      }
+    }
+  }
+}
+
 // 指纹：同一条命中跨报告、跨机器只该有一份草稿。信号与字段一起算，
 // 键按字典序排——报告的字段顺序变了不算新命中。
 function fingerprintOf(hit) {
@@ -240,6 +252,12 @@ function main() {
   }
 
   const hits = parseHits(fs.readFileSync(reportFile, 'utf8'));
+  try {
+    checkWhitelist(hits);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(2);
+  }
   const stamp = stampOf(new Date());
   let created = 0;
   for (const [i, hit] of hits.entries()) {
@@ -266,7 +284,7 @@ function main() {
 
 module.exports = {
   USAGE, URL_LIMIT, parseArgs, latestReportFile, parseHits, fingerprintOf, titleOf, bodyOf, urlOf, repoSlugOf,
-  stampOf, writeDraft, draftTextOf, readLedger, writeLedger,
+  stampOf, writeDraft, draftTextOf, readLedger, writeLedger, checkWhitelist,
 };
 
 if (require.main === module) main();
