@@ -1,10 +1,15 @@
 // 验收标准 8：自由文本字段超过 200 字符就截断并留「（截断）」；任何情况下链接都短于 8192 字节。
-// 撑爆上限那条不靠 CLI 造——CLI 造出来的东西本身就受限，只有直接调构造函数才验得到上限。
+// 撑爆上限分两条路验：构造函数直接抛（单条命中就够），以及 CLI 撞上它时退 2 一行、
+// 盘上一份草稿都不留（那得凑够字节，见文件末尾 oversizeHits）。
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
 const path = require('node:path');
 const { withTempDir, runIssue } = require('./helpers');
-const { hitOf, reportTextOf, makeIssueRepo, writeReportText, urlLineOf, paramsOf } = require('./issue-fixture');
+const {
+  hitOf, reportTextOf, makeIssueRepo, writeReportText, urlLineOf, paramsOf,
+  issuesDirOf, ledgerFileOf, snapshotOf,
+} = require('./issue-fixture');
 const { urlOf, URL_LIMIT } = require('../tools/issue');
 
 const LONG = '裁'.repeat(260);
@@ -91,4 +96,63 @@ test('链接会撑到上限之上：构造函数当场抛错，错误里点名�
 
 test('上限常量是 8192', () => {
   assert.strictEqual(URL_LIMIT, 8192);
+});
+
+// 上面那条只验到构造函数会抛；CLI 这条路以前没接住这声抛——退 1 加一屏 Node 栈，
+// 本轮先写下的草稿留在盘上、issues.json 没写，成了半截状态。
+// 要凑到 8192 不能靠单个字段：human_decision 与 rule_id 会被截到 200 字符，所以用两条命中，
+// 每条再把不受截断约束的 other_rule_id 塞长。
+const FILLER = '裁'.repeat(400);
+
+function oversizeHits() {
+  return [
+    hitOf('逃逸缺陷', { rule_id: LONG, other_rule_id: FILLER }, '同一项连着三次不合格'),
+    hitOf('规则连续违反', { rule_id: LONG, human_decision: LONG, other_rule_id: FILLER }),
+  ];
+}
+
+test('CLI 碰上超限：退 2、标准错误恰一行点名字段长度、不吐栈', () => {
+  withTempDir((dir) => {
+    const repo = makeIssueRepo(dir, 'git@github.com:acme/widgets.git');
+    const dataRoot = path.join(dir, 'data');
+    writeReportText(dataRoot, repo, reportTextOf(oversizeHits()));
+    const result = runIssue(['--repo-root', repo], { dataRoot });
+
+    assert.strictEqual(result.status, 2, '退出码 ' + result.status + '\n标准错误：' + result.stderr);
+    const lines = result.stderr.trim().split('\n');
+    assert.strictEqual(lines.length, 1, '标准错误只该有一行，不该是 Node 栈：\n' + result.stderr);
+    assert.ok(lines[0].includes('8192'), '错误没点名上限：' + lines[0]);
+    assert.ok(lines[0].includes('规则连续违反'), '错误没点名那条命中：' + lines[0]);
+    assert.strictEqual(/\n\s+at /.test(result.stderr), false, '标准错误里有栈帧：\n' + result.stderr);
+    assert.strictEqual(result.stdout, '', '退 2 时标准输出一个字都不该打印：' + result.stdout);
+  });
+});
+
+test('CLI 碰上超限：issues/ 与 issues.json 都没出现', () => {
+  withTempDir((dir) => {
+    const repo = makeIssueRepo(dir, 'git@github.com:acme/widgets.git');
+    const dataRoot = path.join(dir, 'data');
+    writeReportText(dataRoot, repo, reportTextOf(oversizeHits()));
+    const result = runIssue(['--repo-root', repo], { dataRoot });
+
+    assert.strictEqual(result.status, 2, '退出码 ' + result.status + '\n标准错误：' + result.stderr);
+    assert.strictEqual(fs.existsSync(issuesDirOf(dataRoot, repo)), false, '超限时不该建 issues/');
+    assert.strictEqual(fs.existsSync(ledgerFileOf(dataRoot, repo)), false, '超限时不该写记账');
+  });
+});
+
+// 前面那条合法的命中是「半截」的检测器：先写它、再撞上限，盘上就会剩一份没人记账的草稿。
+test('CLI 碰上超限：轮里已经构造好的那条也一份都不写，记账一个字节不变', () => {
+  withTempDir((dir) => {
+    const repo = makeIssueRepo(dir, 'git@github.com:acme/widgets.git');
+    const dataRoot = path.join(dir, 'data');
+    writeReportText(dataRoot, repo, reportTextOf(oversizeHits()));
+    const bucket = path.dirname(issuesDirOf(dataRoot, repo));
+    const before = snapshotOf([bucket]);
+    const result = runIssue(['--repo-root', repo], { dataRoot });
+
+    assert.strictEqual(result.status, 2, '退出码 ' + result.status + '\n标准错误：' + result.stderr);
+    assert.deepStrictEqual(snapshotOf([bucket]), before, '桶里有文件被写了');
+    assert.strictEqual(fs.existsSync(issuesDirOf(dataRoot, repo)), false, '超限时不该建 issues/');
+  });
 });
