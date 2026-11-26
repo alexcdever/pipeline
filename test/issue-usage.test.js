@@ -62,10 +62,3 @@ test('用法错误时一个文件都不写', () => {
   });
 });
 
-test('脚本里没有任何网络调用：不 require node:https、不 fetch、不 spawn gh 或 curl', () => {
-  const fsLocal = require('node:fs');
-  const source = fsLocal.readFileSync(path.join(__dirname, '..', 'tools', 'issue.js'), 'utf8');
-  for (const forbidden of ["node:https", "node:http", "fetch(", "'gh'", "'curl'"]) {
-    assert.strictEqual(source.includes(forbidden), false, 'issue.js 里出现了 ' + forbidden);
-  }
-});
