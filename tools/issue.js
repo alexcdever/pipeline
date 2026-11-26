@@ -11,12 +11,16 @@ const { REPORT_KEYS } = require('./report');
 
 const USAGE = 'usage: node tools/issue.js --repo-root <path> [--repo <owner/name>] [--force]';
 
-// 只认 --repo-root；别的写法一律按用法错误处理（--help 也不实现）。
+// 只认这三个；--help 不实现，别的写法一律按用法错误处理。
 function parseArgs(argv) {
-  const opts = { repoRoot: null };
-  const valued = new Map([['--repo-root', 'repoRoot']]);
+  const opts = { repoRoot: null, repo: null, force: false };
+  const valued = new Map([['--repo-root', 'repoRoot'], ['--repo', 'repo']]);
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
+    if (token === '--force') {
+      opts.force = true;
+      continue;
+    }
     const field = valued.get(token);
     if (!field) return { error: '识别不了的参数：' + token };
     const value = argv[i + 1];
@@ -126,6 +130,34 @@ function urlOf(slug, hit, fingerprint) {
 
 const URL_LIMIT = 8192;
 
+// 记账 issues.json：跨报告、跨运行的去重全靠它。只认 schema 1；文件不存在当空数组。
+// 坏掉的记账不覆盖——那是别人攒下来的历史，覆盖掉就等于把已经生成过的草稿全忘了。
+function readLedger(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return { schema: 1, items: [] };
+  }
+  let ledger;
+  try {
+    ledger = JSON.parse(text);
+  } catch (error) {
+    const reason = String(error && error.message ? error.message : error).replace(/\s*\r?\n\s*/g, ' ');
+    throw new Error('issues.json 不是合法 JSON：' + file + '（' + reason + '）');
+  }
+  if (!ledger || typeof ledger !== 'object' || Array.isArray(ledger) || ledger.schema !== 1 ||
+    !Array.isArray(ledger.items)) {
+    throw new Error('issues.json 不是 schema 1：' + file);
+  }
+  return ledger;
+}
+
+function writeLedger(file, ledger) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(ledger, null, 2) + '\n');
+}
+
 function stampOf(date) {
   const p = (n) => String(n).padStart(2, '0');
   return String(date.getFullYear()) + p(date.getMonth() + 1) + p(date.getDate()) +
@@ -196,21 +228,45 @@ function main() {
     process.exit(2);
   }
 
+  const bucketDir = paths.projectDir(repoRoot);
+  const issuesDir = path.join(bucketDir, 'issues');
+  const ledgerFile = path.join(bucketDir, 'issues.json');
+  let ledger;
+  try {
+    ledger = readLedger(ledgerFile);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(2);
+  }
+
   const hits = parseHits(fs.readFileSync(reportFile, 'utf8'));
-  const issuesDir = path.join(paths.projectDir(repoRoot), 'issues');
   const stamp = stampOf(new Date());
+  let created = 0;
   for (const [i, hit] of hits.entries()) {
     const fingerprint = fingerprintOf(hit);
+    if (!opts.force && ledger.items.some((item) => item && item.fingerprint === fingerprint)) {
+      console.log('已经生成过：' + fingerprint + '（' + hit.signal + '）');
+      continue;
+    }
     const url = urlOf(slug, hit, fingerprint);
-    writeDraft(issuesDir, stamp, i + 1, draftTextOf(hit, fingerprint, url));
+    const draft = writeDraft(issuesDir, stamp, i + 1, draftTextOf(hit, fingerprint, url));
+    ledger.items.push({
+      fingerprint,
+      signal: hit.signal,
+      report: reportFile,
+      draft,
+      createdAt: new Date().toISOString(),
+    });
     console.log(url);
+    created++;
   }
-  process.exit(hits.length ? 1 : 0);
+  if (created) writeLedger(ledgerFile, ledger);
+  process.exit(created ? 1 : 0);
 }
 
 module.exports = {
   USAGE, URL_LIMIT, parseArgs, latestReportFile, parseHits, fingerprintOf, titleOf, bodyOf, urlOf, repoSlugOf,
-  stampOf, writeDraft, draftTextOf,
+  stampOf, writeDraft, draftTextOf, readLedger, writeLedger,
 };
 
 if (require.main === module) main();
