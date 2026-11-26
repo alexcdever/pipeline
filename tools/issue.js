@@ -239,6 +239,54 @@ function slugOf(opts, repoRoot) {
   return opts.repo;
 }
 
+// 用法 / 数据错误统一收场：标准错误一行、退 2、不吐 Node 栈。
+// 崩溃栈对跑 CLI 的人没有信息量，只说清哪条命中、哪个文件坏了就够了。
+function exitDataError(error) {
+  console.error(error.message);
+  process.exit(2);
+}
+
+// 构造期：把这一轮要写的东西全算出来，一个字节都不落盘。
+// urlOf 撞上限这类可预见的失败全抛在这里，所以它整段跑完之前，issues/ 与 issues.json 都还没被碰过。
+// 返回的 steps 与 hits 一一对应：被去重挡掉的命中留一个没有 url 的占位，落盘时才打「已经生成过」。
+function planSteps(slug, hits, ledger, force) {
+  const steps = [];
+  for (const hit of hits) {
+    const fingerprint = fingerprintOf(hit);
+    if (!force && ledger.items.some((item) => item && item.fingerprint === fingerprint)) {
+      steps.push({ hit, fingerprint });
+      continue;
+    }
+    const url = urlOf(slug, hit, fingerprint);
+    steps.push({ hit, fingerprint, url, text: draftTextOf(hit, fingerprint, url) });
+  }
+  return steps;
+}
+
+// 落盘期：这一步起才碰盘。草稿逐个写、记账最后写一次，返回生成了几份。
+// 草稿名里的 n 按命中序号（i + 1）走，被去重挡掉的命中仍占它的号——跨运行的草稿名才对得上。
+function commitSteps(issuesDir, ledgerFile, ledger, stamp, reportFile, steps) {
+  let created = 0;
+  for (const [i, step] of steps.entries()) {
+    if (step.url === undefined) {
+      console.log('已经生成过：' + step.fingerprint + '（' + step.hit.signal + '）');
+      continue;
+    }
+    const draft = writeDraft(issuesDir, stamp, i + 1, step.text);
+    ledger.items.push({
+      fingerprint: step.fingerprint,
+      signal: step.hit.signal,
+      report: reportFile,
+      draft,
+      createdAt: new Date().toISOString(),
+    });
+    console.log(step.url);
+    created++;
+  }
+  if (created) writeLedger(ledgerFile, ledger);
+  return created;
+}
+
 function main() {
   const parsed = parseArgs(process.argv.slice(2));
   if (parsed.error) {
@@ -282,56 +330,24 @@ function main() {
   try {
     ledger = readLedger(ledgerFile);
   } catch (error) {
-    console.error(error.message);
-    process.exit(2);
+    exitDataError(error);
   }
 
   const hits = parseHits(fs.readFileSync(reportFile, 'utf8'));
   try {
     checkWhitelist(hits);
   } catch (error) {
-    console.error(error.message);
-    process.exit(2);
+    exitDataError(error);
   }
-  // 两段：先把这一轮要写的全构造出来（urlOf 撞上限这类可预见的失败都抛在这里，盘上还一个
-  // 字节都没写），构造全过之后才建目录、写草稿、写记账——要么一份不写，要么全写齐。
-  // steps 与 hits 一一对应：被去重跳过的命中留一个占位，落盘时才打「已经生成过」，顺序与原来一致。
-  const stamp = stampOf(new Date());
-  const steps = [];
+  // 先构造全量、再落盘：构造全过之后才建目录写文件，所以超限这类构造期失败一份草稿都留不下。
+  let steps;
   try {
-    for (const hit of hits) {
-      const fingerprint = fingerprintOf(hit);
-      if (!opts.force && ledger.items.some((item) => item && item.fingerprint === fingerprint)) {
-        steps.push({ hit, fingerprint });
-        continue;
-      }
-      const url = urlOf(slug, hit, fingerprint);
-      steps.push({ hit, fingerprint, url, text: draftTextOf(hit, fingerprint, url) });
-    }
+    steps = planSteps(slug, hits, ledger, opts.force);
   } catch (error) {
-    console.error(error.message);
-    process.exit(2);
+    exitDataError(error);
   }
 
-  // 落盘：这一步起才碰盘。草稿名里的 n 按命中序号（i + 1）走，被去重跳过的命中仍占它的号。
-  let created = 0;
-  for (const [i, step] of steps.entries()) {
-    if (step.url === undefined) {
-      console.log('已经生成过：' + step.fingerprint + '（' + step.hit.signal + '）');
-      continue;
-    }
-    const draft = writeDraft(issuesDir, stamp, i + 1, step.text);
-    ledger.items.push({
-      fingerprint: step.fingerprint,
-      signal: step.hit.signal,
-      report: reportFile,
-      draft,
-      createdAt: new Date().toISOString(),
-    });
-    console.log(step.url);
-    created++;
-  }
-  if (created) writeLedger(ledgerFile, ledger);
+  const created = commitSteps(issuesDir, ledgerFile, ledger, stampOf(new Date()), reportFile, steps);
   process.exit(created ? 1 : 0);
 }
 

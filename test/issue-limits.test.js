@@ -111,7 +111,7 @@ function oversizeHits() {
   ];
 }
 
-test('CLI 碰上超限：退 2、标准错误恰一行点名字段长度、不吐栈', () => {
+test('CLI 碰上超限：退 2、标准错误恰一行点名上限与那条命中、不吐栈', () => {
   withTempDir((dir) => {
     const repo = makeIssueRepo(dir, 'git@github.com:acme/widgets.git');
     const dataRoot = path.join(dir, 'data');
