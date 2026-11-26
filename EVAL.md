@@ -140,7 +140,7 @@ node tools/issue.js --repo-root <path> [--repo <owner/name>] [--force]
 https://github.com/<owner>/<repo>/issues/new?title=…&body=…
 ```
 
-预填链接的 `title` 与 `body` 就是草稿的标题与正文（`## 链接` 一节除外），正文末行是 `<!-- fingerprint: <8 位> -->`。**正文严格百分号编码**：空格 `%20`、加号 `%2B`、井号 `%23`、& `%26`、换行 `%0A`；不用 `URLSearchParams`（它把空格写成 `+`，人点开就是另一段文字）。整条链接必须短于 **8192 字节**，到顶就抛错并点名那条命中。`human_decision` 与 `rule_id` 超过 **200 字符**时，标题与正文里都截成前 200 字符加「（截断）」。
+预填链接的 `title` 与 `body` 就是草稿的标题与正文（`## 链接` 一节除外），正文末行是 `<!-- fingerprint: <8 位> -->`。**正文严格百分号编码**：空格 `%20`、加号 `%2B`、井号 `%23`、& `%26`、换行 `%0A`；不用 `URLSearchParams`（它把空格写成 `+`，人点开就是另一段文字）。整条链接必须短于 **8192 字节**，到顶就退 2、标准错误一行点名那条命中与实测字节数；超限发生在构造期，盘上一份草稿都不留。`human_decision` 与 `rule_id` 超过 **200 字符**时，标题与正文里都截成前 200 字符加「（截断）」。
 
 ### 指纹与去重
 
@@ -173,7 +173,7 @@ fingerprint = sha256(信号 + '\n' + 按键名字典序排好的 '- <键>: <值>
 
 slug 取 `git remote get-url origin`（认 `git@github.com:owner/repo[.git]`、`https://github.com/owner/repo[.git]`、`ssh://git@github.com/owner/repo[.git]`）；取不到退 2，不猜。`--repo owner/name` 优先于远端，形式不是正好一个斜杠也退 2。
 
-退出码：**0** 没有新草稿 / **1** 生成了至少一份新草稿 / **2** 用法错误、还没有报告、报告或 `issues.json` 坏了、取不到仓库 slug。
+退出码：**0** 没有新草稿 / **1** 生成了至少一份新草稿 / **2** 用法错误、还没有报告、报告或 `issues.json` 坏了、预填链接超 8192 字节、取不到仓库 slug。
 
 ## 上报内容白名单
 

@@ -131,12 +131,14 @@ function bodyOf(hit, fingerprint) {
 }
 
 // 预填链接。整条 URL 有长度上限，超了 GitHub 只会回一个 414，所以宁可在这里当场炸，
-// 也不让人点开一个打不开的链接——错误里点名是哪条命中。
+// 也不让人点开一个打不开的链接——错误里点名是哪条命中，也报出实际长度，
+// 人拿着这个数才知道要删多少、该收哪几个字段。
 function urlOf(slug, hit, fingerprint) {
   const url = 'https://github.com/' + slug + '/issues/new?title=' + encode(titleOf(hit)) +
     '&body=' + encode(bodyOf(hit, fingerprint));
-  if (Buffer.byteLength(url, 'utf8') >= URL_LIMIT) {
-    throw new Error('预填链接超过 ' + URL_LIMIT + ' 字节：' + hit.signal);
+  const bytes = Buffer.byteLength(url, 'utf8');
+  if (bytes >= URL_LIMIT) {
+    throw new Error('预填链接超过 ' + URL_LIMIT + ' 字节（实测 ' + bytes + ' 字节）：' + hit.signal);
   }
   return url;
 }
@@ -291,24 +293,42 @@ function main() {
     console.error(error.message);
     process.exit(2);
   }
+  // 两段：先把这一轮要写的全构造出来（urlOf 撞上限这类可预见的失败都抛在这里，盘上还一个
+  // 字节都没写），构造全过之后才建目录、写草稿、写记账——要么一份不写，要么全写齐。
+  // steps 与 hits 一一对应：被去重跳过的命中留一个占位，落盘时才打「已经生成过」，顺序与原来一致。
   const stamp = stampOf(new Date());
+  const steps = [];
+  try {
+    for (const hit of hits) {
+      const fingerprint = fingerprintOf(hit);
+      if (!opts.force && ledger.items.some((item) => item && item.fingerprint === fingerprint)) {
+        steps.push({ hit, fingerprint });
+        continue;
+      }
+      const url = urlOf(slug, hit, fingerprint);
+      steps.push({ hit, fingerprint, url, text: draftTextOf(hit, fingerprint, url) });
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exit(2);
+  }
+
+  // 落盘：这一步起才碰盘。草稿名里的 n 按命中序号（i + 1）走，被去重跳过的命中仍占它的号。
   let created = 0;
-  for (const [i, hit] of hits.entries()) {
-    const fingerprint = fingerprintOf(hit);
-    if (!opts.force && ledger.items.some((item) => item && item.fingerprint === fingerprint)) {
-      console.log('已经生成过：' + fingerprint + '（' + hit.signal + '）');
+  for (const [i, step] of steps.entries()) {
+    if (step.url === undefined) {
+      console.log('已经生成过：' + step.fingerprint + '（' + step.hit.signal + '）');
       continue;
     }
-    const url = urlOf(slug, hit, fingerprint);
-    const draft = writeDraft(issuesDir, stamp, i + 1, draftTextOf(hit, fingerprint, url));
+    const draft = writeDraft(issuesDir, stamp, i + 1, step.text);
     ledger.items.push({
-      fingerprint,
-      signal: hit.signal,
+      fingerprint: step.fingerprint,
+      signal: step.hit.signal,
       report: reportFile,
       draft,
       createdAt: new Date().toISOString(),
     });
-    console.log(url);
+    console.log(step.url);
     created++;
   }
   if (created) writeLedger(ledgerFile, ledger);
