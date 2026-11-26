@@ -16,10 +16,10 @@
 | `GLOSSARY.md` | 术语表 |
 | `FLAKY.md` | 不稳定测试排除清单的**模板**：用途、移出日期的含义、四列格式、判定方法、时限到期后会发生什么。第一次真的移出时才复制进项目，位置跟着测试代码走 |
 | `templates/` | 派发材料与 `task.md` 的模板：`task.md` 上段 12 字段占位符、派发材料三层各一节。复制后填空，不靠记性枚举 |
-| `tools/` | Node.js 确定性工具：`wait_check`（等待判定）、`scope_check`（范围核对集合差）、`residual_scan`（四源盘点）、`cleanup`（保序清场）、`paths`（数据落点）、`lint`（收尾检查 + run 记录）。零依赖 |
-| `test/` | 回归测试，平铺一层、文件名 `*.test.js`。**现在覆盖 `tools/paths.js` 与 `tools/lint.js`**——`cleanup`、`residual_scan`、`scope_check`、`wait_check` 这四个还没有测试，改坏它们不会有东西报警。夹具与共用小工具是 `test/helpers.js`、`test/lint-fixture.js`、`test/fixtures/`（文件名都不带 `.test`，不进 glob）。跑法见下面「本仓库自己的测试」 |
+| `tools/` | Node.js 确定性工具：`wait_check`（等待判定）、`scope_check`（范围核对集合差）、`residual_scan`（四源盘点）、`cleanup`（保序清场）、`paths`（数据落点）、`lint`（收尾检查 + run 记录）、`report`（滚动基线 + 报告草稿）、`issue`（报告命中 → issue 草稿与预填链接）。零依赖 |
+| `test/` | 回归测试，平铺一层、文件名 `*.test.js`。**现在覆盖 `tools/paths.js`、`tools/lint.js`、`tools/report.js`、`tools/issue.js`**——`cleanup`、`residual_scan`、`scope_check`、`wait_check` 这四个还没有测试，改坏它们不会有东西报警。夹具与共用小工具是 `test/helpers.js`、`test/lint-fixture.js`、`test/report-fixture.js`、`test/issue-fixture.js`、`test/fixtures/`（文件名都不带 `.test`，不进 glob）。跑法见下面「本仓库自己的测试」 |
 | `MIGRATION.md` | 从前一版（带 `pipeline_tools` 的那版）迁过来的一次性清理清单。**不是契约的一部分** |
-| `EVAL.md` | 评估口径：技能自身的数据落在哪、指标叫什么、什么叫异常、什么要上报。**只有本地这半，上报通道是下一步**；只管口径，时机归 `SKILL.md` |
+| `EVAL.md` | 评估口径：技能自身的数据落在哪、指标叫什么、什么叫异常、什么要上报、上报的草稿长什么样。**只管口径，时机归 `SKILL.md`** |
 
 ## 用词也归它管
 
@@ -53,7 +53,7 @@ node tools/lint.js --repo-root <worktree 路径> [--base <主分支>] [--id <任
 
 ## 本仓库自己的测试
 
-现在 `tools/paths.js` 与 `tools/lint.js` 有回归测试，放在 `test/`；`tools/` 下另外四个脚本还没有。从仓库根跑：
+现在 `tools/paths.js`、`tools/lint.js`、`tools/report.js`、`tools/issue.js` 有回归测试，放在 `test/`；`tools/` 下另外四个脚本还没有。从仓库根跑：
 
 ```
 node --test "test/*.test.js"

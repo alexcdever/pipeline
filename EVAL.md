@@ -2,7 +2,7 @@
 
 这一份定义「怎么量这个技能自己」：数据落在哪、指标叫什么、什么叫异常、什么要上报。它只管口径——什么时候扫、谁扫、扫完干什么，契约（`SKILL.md`）说了算；与契约冲突时以契约为准。
 
-**现在只有本地这一半**：数据只写本机、只给本机看。上报通道（issue 草稿、人类开发者确认后才发）是下一步——本文先定内容口径，不写发送。
+**现在两半都有了**：数据只写本机、只给本机看；上报是「生成草稿加一条预填链接，人类开发者确认后才发」，`tools/issue.js` 只做前一半——它**不联网、不提交**。
 
 ## 数据落在哪
 
@@ -19,6 +19,8 @@
 projects/<桶>/
   runs/<时间>-<id>.json    一个任务一个文件，不追加（并行写入会写坏共享文件）
   reports/<时间>.md        待人类开发者审阅的草稿
+  issues/<时间>-<n>.md     待人类开发者确认后发的 issue 草稿
+  issues.json              已生成草稿的指纹记账（跨报告去重靠它）
   baseline.json            由 runs/ 滚动算出的中位数
 ```
 
@@ -107,8 +109,76 @@ projects/<桶>/
 
 **不报的**：单次违反、任务失败本身、被开发项目的 bug、人类开发者主动叫停。
 
-## 上报内容白名单（先定义，下一步才实现）
+## 上报通道（`tools/issue.js`）
 
-issue 草稿只放这些字段，代码、路径、prompt 进不了这个单子：`rule_id`、连续任务数、比例、`skill_version`、`doc_hash`（`SKILL.md` 内容哈希前 12 位）、`lint_version`、平台（`win32|darwin|linux` + shell）、模型标识、任务规模档（`<50 / 50–500 / >500` 行）、冲突时另一条 `rule_id` 与人类开发者怎么裁的（一句话）。
+```
+node tools/issue.js --repo-root <path> [--repo <owner/name>] [--force]
+```
+
+读桶里 `reports/` 下字典序最后那份报告，把「## 上报字段」里的每条命中变成一份草稿加一条 GitHub 预填链接。**它不联网、不提交**：链接打印到标准输出，人点开、看完、自己按发送。
+
+### 草稿形状
+
+草稿落在 `issues/<yyyyMMdd-HHmmss>-<n>.md`（`n` 按命中顺序从 1 起，撞名照 `report.js` 的 `-2`/`-3` 规矩）：
+
+```markdown
+# [pipeline] <信号>[：<rule_id>]
+
+这份草稿由 pipeline 的 tools/issue.js 生成，人确认后才发
+
+## 字段
+
+- rule_id: lint-pipeline-files
+- consecutive_tasks: 3
+
+## 判据
+
+<从报告「## 命中要上报的信号」表里取到的归因；取不到整节省略>
+
+## 链接
+
+https://github.com/<owner>/<repo>/issues/new?title=…&body=…
+```
+
+预填链接的 `title` 与 `body` 就是草稿的标题与正文（`## 链接` 一节除外），正文末行是 `<!-- fingerprint: <8 位> -->`。**正文严格百分号编码**：空格 `%20`、加号 `%2B`、井号 `%23`、& `%26`、换行 `%0A`；不用 `URLSearchParams`（它把空格写成 `+`，人点开就是另一段文字）。整条链接必须短于 **8192 字节**，到顶就抛错并点名那条命中。`human_decision` 与 `rule_id` 超过 **200 字符**时正文里截成前 200 字符加「（截断）」。
+
+### 指纹与去重
+
+```
+fingerprint = sha256(信号 + '\n' + 按键名字典序排好的 '- <键>: <值>' 行，用 '\n' 连接) 的前 8 位十六进制
+```
+
+指纹只此一处定义。去重是**跨报告、跨运行**的：指纹在 `issues.json` 里出现过就跳过那条命中（标准输出说「已经生成过：<前 8 位>（<信号>）」），`--force` 才重新生成。截断只改正文渲染，指纹按原值算——值被截过不该变成另一条命中。
+
+记账 `issues.json`：
+
+```json
+{
+  "schema": 1,
+  "items": [
+    {
+      "fingerprint": "<8 位十六进制>",
+      "signal": "<信号>",
+      "report": "<那份报告的绝对路径>",
+      "draft": "<草稿的绝对路径>",
+      "createdAt": "<ISO 时间>"
+    }
+  ]
+}
+```
+
+只认 `schema: 1`；文件不存在当空数组。坏掉的 JSON 退 2、标准错误一行点名那个文件，**不覆盖**——那是攒下来的历史，覆盖掉就等于把已经生成过的草稿全忘了。
+
+### 仓库与退出码
+
+slug 取 `git remote get-url origin`（认 `git@github.com:owner/repo[.git]`、`https://github.com/owner/repo[.git]`、`ssh://git@github.com/owner/repo[.git]`）；取不到退 2，不猜。`--repo owner/name` 优先于远端，形式不是正好一个斜杠也退 2。
+
+退出码：**0** 没有新草稿 / **1** 生成了至少一份新草稿 / **2** 用法错误、还没有报告、报告或 `issues.json` 坏了、取不到仓库 slug。
+
+## 上报内容白名单
+
+issue 草稿只放这些字段，代码、路径、prompt 进不了这个单子：`rule_id`、`consecutive_tasks`（连续任务数）、`ratio`（比例）、`skill_version`、`doc_hash`（`SKILL.md` 内容哈希前 12 位）、`lint_version`、`platform` 与 `shell`（平台与 shell）、`model`（模型标识）、`size_bucket`（任务规模档 `<50 / 50–500 / >500` 行）、`other_rule_id` 与 `human_decision`（冲突时另一条 `rule_id` 与人类开发者怎么裁的，一句话）。
+
+这张单子是**代码里的同一份**：`tools/report.js` 导出 `REPORT_KEYS`，`tools/issue.js` 直接 `require` 它做校验，不抄第二份。命中里出现单子以外的键 → 退 2、标准错误点名那个键与命中信号，一份草稿都不写。
 
 每条被接受的反馈，修复时必须落成一条可机器判的断言或一个种子任务——否则改了没法验证。
