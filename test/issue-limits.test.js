@@ -156,3 +156,23 @@ test('CLI 碰上超限：轮里已经构造好的那条也一份都不写，记�
     assert.strictEqual(fs.existsSync(issuesDirOf(dataRoot, repo)), false, '超限时不该建 issues/');
   });
 });
+
+// 上一轮成功过、记账与草稿都在盘上，这一轮再撞上限：历史一个字节都不能动，也不该多出草稿。
+test('CLI 碰上超限：上一轮的记账与草稿原样留着，不多不少', () => {
+  withTempDir((dir) => {
+    const repo = makeIssueRepo(dir, 'git@github.com:acme/widgets.git');
+    const dataRoot = path.join(dir, 'data');
+    writeReportText(dataRoot, repo, reportTextOf([hitOf('逃逸缺陷', { rule_id: 'lint-pipeline-files' })]));
+    const first = runIssue(['--repo-root', repo], { dataRoot });
+    assert.strictEqual(first.status, 1, '第一轮该生成一份草稿：' + first.stderr);
+
+    const bucket = path.dirname(issuesDirOf(dataRoot, repo));
+    const before = snapshotOf([bucket]);
+    writeReportText(dataRoot, repo, reportTextOf(oversizeHits()), '20260102-120000.md');
+    const second = runIssue(['--repo-root', repo], { dataRoot });
+
+    assert.strictEqual(second.status, 2, '退出码 ' + second.status + '\n标准错误：' + second.stderr);
+    assert.strictEqual(second.stdout, '', '退 2 时标准输出一个字都不该打印：' + second.stdout);
+    assert.deepStrictEqual(snapshotOf([bucket]), before, '超限这一轮动了上一轮留下的东西');
+  });
+});
