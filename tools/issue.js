@@ -126,6 +126,37 @@ function urlOf(slug, hit, fingerprint) {
 
 const URL_LIMIT = 8192;
 
+function stampOf(date) {
+  const p = (n) => String(n).padStart(2, '0');
+  return String(date.getFullYear()) + p(date.getMonth() + 1) + p(date.getDate()) +
+    '-' + p(date.getHours()) + p(date.getMinutes()) + p(date.getSeconds());
+}
+
+// 草稿落在 issues/ 下，文件名按 report.js 的规矩撞了就加 -2、-3。
+// 同一次运行里 n 递增本来就撞不上；跨运行撞上是因为同一秒内又跑了一次。
+function writeDraft(dir, stamp, n, text) {
+  fs.mkdirSync(dir, { recursive: true });
+  const base = stamp + '-' + n;
+  let name = base + '.md';
+  for (let k = 2; fs.existsSync(path.join(dir, name)); k++) name = base + '-' + k + '.md';
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, text);
+  return file;
+}
+
+function draftTextOf(hit, fingerprint, url) {
+  return [
+    '# ' + titleOf(hit),
+    '',
+    bodyOf(hit, fingerprint),
+    '',
+    '## 链接',
+    '',
+    url,
+    '',
+  ].join('\n');
+}
+
 // 仓库 slug 取自 origin 远端：URL 得指到人真能点开的地方，猜一个或写死一个都是错的。
 // 取不到就返回 null，由调用方退 2——生成一条点不开的链接比不生成更糟。
 function repoSlugOf(repoRoot) {
@@ -166,15 +197,20 @@ function main() {
   }
 
   const hits = parseHits(fs.readFileSync(reportFile, 'utf8'));
-  for (const hit of hits) {
+  const issuesDir = path.join(paths.projectDir(repoRoot), 'issues');
+  const stamp = stampOf(new Date());
+  for (const [i, hit] of hits.entries()) {
     const fingerprint = fingerprintOf(hit);
-    console.log(urlOf(slug, hit, fingerprint));
+    const url = urlOf(slug, hit, fingerprint);
+    writeDraft(issuesDir, stamp, i + 1, draftTextOf(hit, fingerprint, url));
+    console.log(url);
   }
   process.exit(hits.length ? 1 : 0);
 }
 
 module.exports = {
   USAGE, URL_LIMIT, parseArgs, latestReportFile, parseHits, fingerprintOf, titleOf, bodyOf, urlOf, repoSlugOf,
+  stampOf, writeDraft, draftTextOf,
 };
 
 if (require.main === module) main();
