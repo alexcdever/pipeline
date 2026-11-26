@@ -203,12 +203,25 @@ function draftTextOf(hit, fingerprint, url) {
 
 // 仓库 slug 取自 origin 远端：URL 得指到人真能点开的地方，猜一个或写死一个都是错的。
 // 取不到就返回 null，由调用方退 2——生成一条点不开的链接比不生成更糟。
+// 认四种写法：git@github.com:owner/repo[.git]、https://github.com/owner/repo[.git]、
+// ssh://git@github.com/owner/repo[.git]。别的主机（含本地路径与自建 GitLab）一律不算。
 function repoSlugOf(repoRoot) {
   const result = spawnSync('git', ['-C', repoRoot, 'remote', 'get-url', 'origin'], { encoding: 'utf8' });
   if (result.error || result.status !== 0) return null;
   const remote = String(result.stdout).trim();
-  const ssh = /^git@github\.com:([^/]+)\/([^/]+?)(?:\.git)?$/.exec(remote);
-  return ssh ? ssh[1] + '/' + ssh[2] : null;
+  const match = /^(?:git@github\.com:|https?:\/\/github\.com\/|ssh:\/\/git@github\.com\/)([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(remote);
+  return match ? match[1] + '/' + match[2] : null;
+}
+
+// --repo 优先于远端：远端取不到、或者要发到别的仓库时，人就给这一个。
+// 形式必须是正好一个斜杠的 owner/name——拼进 URL 之前不校验，错了只会得到一条打不开的链接。
+function slugOf(opts, repoRoot) {
+  if (opts.repo === null) return repoSlugOf(repoRoot);
+  const parts = opts.repo.split('/');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw new Error('--repo 要写成 owner/name：' + opts.repo);
+  }
+  return opts.repo;
 }
 
 function main() {
@@ -234,7 +247,14 @@ function main() {
     process.exit(2);
   }
 
-  const slug = repoSlugOf(repoRoot);
+  let slug;
+  try {
+    slug = slugOf(opts, repoRoot);
+  } catch (error) {
+    console.error(USAGE);
+    console.error(error.message);
+    process.exit(2);
+  }
   if (slug === null) {
     console.error('取不到 GitHub 仓库：origin 远端不是 GitHub 地址，也没有给 --repo');
     process.exit(2);
@@ -284,7 +304,7 @@ function main() {
 
 module.exports = {
   USAGE, URL_LIMIT, parseArgs, latestReportFile, parseHits, fingerprintOf, titleOf, bodyOf, urlOf, repoSlugOf,
-  stampOf, writeDraft, draftTextOf, readLedger, writeLedger, checkWhitelist,
+  stampOf, writeDraft, draftTextOf, readLedger, writeLedger, checkWhitelist, slugOf,
 };
 
 if (require.main === module) main();

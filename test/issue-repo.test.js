@@ -74,9 +74,13 @@ test('--repo 与 origin 冲突时以 --repo 为准', () => {
 
 test('--repo 不是正好一个斜杠：退 2', () => {
   withTempDir((dir) => {
+    const repo = makeIssueRepo(dir, 'git@github.com:acme/widgets.git');
+    const dataRoot = path.join(dir, 'data');
+    writeReportText(dataRoot, repo, reportTextOf([hitOf('规则连续违反', FIELDS)]));
     for (const bad of ['acme', 'acme/widgets/extra', '/widgets', 'acme/', '']) {
-      const result = runWith(dir, 'git@github.com:acme/widgets.git', ['--repo', bad]);
+      const result = runIssue(['--repo-root', repo, '--repo', bad], { dataRoot });
       assert.strictEqual(result.status, 2, '--repo ' + JSON.stringify(bad) + ' 该退 2，实际 ' + result.status + '\n' + result.stderr);
+      assert.ok(result.stderr.includes('owner/name'), '标准错误是：' + result.stderr);
     }
   });
 });
