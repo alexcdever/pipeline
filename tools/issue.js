@@ -120,7 +120,7 @@ function titleOf(hit) {
 
 function bodyOf(hit, fingerprint) {
   const lines = ['这份草稿由 pipeline 的 tools/issue.js 生成，人确认后才发', '', '## 字段', ''];
-  for (const [key, value] of Object.entries(hit.fields)) lines.push('- ' + key + ': ' + value);
+  for (const [key, value] of Object.entries(hit.fields)) lines.push('- ' + key + ': ' + renderValue(key, value));
   lines.push('');
   if (hit.criterion) {
     lines.push('## 判据', '', hit.criterion, '');
@@ -141,6 +141,18 @@ function urlOf(slug, hit, fingerprint) {
 }
 
 const URL_LIMIT = 8192;
+
+// 自由文本是人自己填的，没有长度纪律；给个上限免得一个粘贴的事故把链接撑爆。
+// 截断留在正文渲染里做，指纹照原样算——同一条命中不该因为值被截过就变成另一条。
+const TEXT_LIMIT = 200;
+const TRUNCATED_MARK = '（截断）';
+const FREE_TEXT_KEYS = new Set(['human_decision', 'rule_id']);
+
+function renderValue(key, value) {
+  const text = String(value);
+  if (!FREE_TEXT_KEYS.has(key) || text.length <= TEXT_LIMIT) return text;
+  return text.slice(0, TEXT_LIMIT) + TRUNCATED_MARK;
+}
 
 // 记账 issues.json：跨报告、跨运行的去重全靠它。只认 schema 1；文件不存在当空数组。
 // 坏掉的记账不覆盖——那是别人攒下来的历史，覆盖掉就等于把已经生成过的草稿全忘了。
@@ -304,7 +316,7 @@ function main() {
 
 module.exports = {
   USAGE, URL_LIMIT, parseArgs, latestReportFile, parseHits, fingerprintOf, titleOf, bodyOf, urlOf, repoSlugOf,
-  stampOf, writeDraft, draftTextOf, readLedger, writeLedger, checkWhitelist, slugOf,
+  stampOf, writeDraft, draftTextOf, readLedger, writeLedger, checkWhitelist, slugOf, renderValue, TEXT_LIMIT,
 };
 
 if (require.main === module) main();
