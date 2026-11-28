@@ -50,15 +50,17 @@
 
 ## Rust / Cargo
 
-**`CARGO_TARGET_DIR` 只在系统没装 sccache、或 cargo 没配置用它时才拿来指向共享目录。** Cargo 的指纹按 crate 内容寻址、不含绝对路径；registry 依赖跨 checkout 直接命中。冷编译动辄几十分钟的项目，新 worktree 跑构建/测试前在派发材料里给出共享 target，实测可省掉整块冷编译（某 610 包项目 26–30min → 约 2min）。
+**Cargo 的新鲜度判定按 mtime，不按文件内容。** worktree 共享 target 时，cargo 拿源文件 mtime 比 fingerprint 记录的 mtime 判新旧：源文件 mtime 旧于上次编译记录（检出文件的时间戳），就判定「没变」、直接复用产物，**哪怕源码内容不同**。实测（同一 crate 两个 worktree 各写不同的 `pub const`，共享 target 构建）：后构建的 worktree 0.7s「Finished」，rmeta 里仍是前一个 worktree 的值——`cargo build` 报成功但产出错代码。对本技能的主树复验场景这个污染是真的：任务 worktree 编过、合并后主树 `cargo build`，主树文件 mtime 旧于指纹记录，编译被跳过、复验测的是 worktree 的代码而不是合并后的代码。
 
-**共享 target 下裸 `cargo clean` 删的是整个目录**——所有 worktree 一起遭殃。`cargo clean -p <spec>` 只按 package 清，但同样不区分哪个 checkout 编的。
+**`CARGO_TARGET_DIR` 共享目录只省 registry 依赖，省不掉本地 crate。** 新 worktree 检出的源码 mtime 总是比上次编译记录新（检出时刻即修改时刻），本地 crate 必然重编；省的是 `~/.cargo/registry` 下依赖 crate 那份（指纹相同、mtime 不被检出刷新）。某 610 包项目 26–30min → 约 2min 的加速就来自依赖命中，不是本地 crate。**结论：worktree 各自的 `target/` 是必须的隔离，不要跨 worktree 共享 `CARGO_TARGET_DIR`。**
 
-**共享 target 下多个 cargo 构建在 `debug/.cargo-build-lock` 上串行排队**（报 `Blocking waiting for file lock on build directory`）——不互踩产物但并行不了。要并行跑多 worktree 构建就各用各的 target。
+**共享 target 下多个 cargo 构建在 `debug/.cargo-build-lock` 上串行排队**（报 `Blocking waiting for file lock on build directory`）。
 
-**`cargo clean` 不存在「只清本 worktree」的语义。** 复用共享 target 的项目要把「禁止裸 clean」写进项目约定。
+**sccache 是 worktree 场景的正解，命中率不低。** 它缓存的是编译产物本身（rlib/o），不依赖 `target/` 目录；`SCCACHE_BASEDIRS` 把绝对路径前缀抹平后，跨 worktree、跨 target 删除都能复用。实测（`[build] rustc-wrapper = "sccache"` + `SCCACHE_BASEDIRS` 指向 home）：同目录 `cargo clean` 后重建 99.6% 命中、跨 worktree 72.7% 命中。装了 sccache 但没配 `RUSTC_WRAPPER`/`rustc-wrapper` 的，派发前提示人类开发者配上。例外：生成式 workspace 把 crate 挂成绝对路径 `path` 依赖时（例：nsh 给每个 checkout 生成 `.nsh/rust` 容器 crate），每个 checkout 是不同 `PackageId`，本地 crate 在这一层不分桶——`SCCACHE_BASEDIRS` 归一化的是 rustc 参数与 CWD，改不了 `PackageId`；但那只影响本地 crate 一段，registry 依赖照命中，不是「几乎零命中」。
 
-**sccache 比共享 target 更省磁盘**：它缓存的是编译产物本身，中间产物不再整目录落在每个 worktree 里；`CARGO_TARGET_DIR` 只复用产物、仍要为每棵树留一份编译中间产物。所以：sccache 装了但 cargo 没配 `RUSTC_WRAPPER` 的，**在摸底或派发时提示人类开发者配一下**（`RUSTC_WRAPPER=sccache` 或 `[build] rustc-wrapper = "sccache"`），比共享 target 更划算。**生成式 workspace 把 crate 挂成绝对路径 `path` 依赖时，每个 checkout 是不同 unit，本地 crate 不复用**（例：nsh 给每个 checkout 生成 `.nsh/rust` 容器 crate）。所以共享 target 省掉的是依赖，省不掉本地 crate 本身。也别指望 sccache 补这一段：`SCCACHE_BASEDIRS` 归一化的是 rustc 的参数与 CWD，改变不了 Cargo 按 `PackageId` 分桶——实测过的项目里 Rust 编译几乎零命中（少数命中都来自 vendored 的 C 代码）。
+**`cargo clean` 不存在「只清本 worktree」的语义。** 各 worktree 用各自 `target/` 时，`cargo clean` 清的是本树；共享 target 下裸 `cargo clean` 删整个目录——所有 worktree 一起遭殃。`cargo clean -p <spec>` 只按 package 清，不区分哪个 checkout 编的。
+
+**dev profile 体积控制用环境变量注入，不落配置文件。** `debug="line-tables-only"` + `incremental=false` 实测 `target/` 2.6G → 1.9G（`incremental/` 55M → 0），但 `line-tables-only` 拿不到变量值、调试只剩行号，写进全局或仓库配置会影响人交互调试。子代理跑一次构建/测试用 `CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_DEV_INCREMENTAL=false` 注入（实测两条都生效，`incremental` 参数消失即关），只对那次调用生效，零残留。
 
 ## Node / pnpm
 
