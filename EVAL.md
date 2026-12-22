@@ -111,11 +111,7 @@ projects/<桶>/
 
 ## 上报通道（`tools/issue.js`）
 
-```
-node tools/issue.js --repo-root <path> [--repo <owner/name>] [--force]
-```
-
-读桶里 `reports/` 下字典序最后那份报告，把「## 上报字段」里的每条命中变成一份草稿加一条 GitHub 预填链接。**它不联网、不提交**：链接打印到标准输出，人点开、看完、自己按发送。
+上报通道是 `tools/issue.js`。怎么调用、参数、长度限制与退出码见 `tools/README.md`；本节只定它产出的两样东西——草稿的形状、去重指纹——以及哪些字段允许出门。
 
 ### 草稿形状
 
@@ -140,7 +136,7 @@ node tools/issue.js --repo-root <path> [--repo <owner/name>] [--force]
 https://github.com/<owner>/<repo>/issues/new?title=…&body=…
 ```
 
-预填链接的 `title` 与 `body` 就是草稿的标题与正文（`## 链接` 一节除外），正文末行是 `<!-- fingerprint: <8 位> -->`。**正文严格百分号编码**：空格 `%20`、加号 `%2B`、井号 `%23`、& `%26`、换行 `%0A`；不用 `URLSearchParams`（它把空格写成 `+`，人点开就是另一段文字）。整条链接必须短于 **8192 字节**，到顶就退 2、标准错误一行点名那条命中与实测字节数；超限发生在构造期，盘上一份草稿都不留。`human_decision` 与 `rule_id` 超过 **200 字符**时，标题与正文里都截成前 200 字符加「（截断）」。
+预填链接的 `title` 与 `body` 就是草稿的标题与正文（`## 链接` 一节除外），正文末行是 `<!-- fingerprint: <8 位> -->`。编码、字节上限与截断规则是实现约束，见 `tools/README.md`。
 
 ### 指纹与去重
 
@@ -169,11 +165,6 @@ fingerprint = sha256(信号 + '\n' + 按键名字典序排好的 '- <键>: <值>
 
 只认 `schema: 1`；文件不存在当空数组。坏掉的 JSON 退 2、标准错误一行点名那个文件，**不覆盖**——那是攒下来的历史，覆盖掉就等于把已经生成过的草稿全忘了。
 
-### 仓库与退出码
-
-slug 取 `git remote get-url origin`（认 `git@github.com:owner/repo[.git]`、`https://github.com/owner/repo[.git]`、`ssh://git@github.com/owner/repo[.git]`）；取不到退 2，不猜。`--repo owner/name` 优先于远端，形式不是正好一个斜杠也退 2。
-
-退出码：**0** 没有新草稿 / **1** 生成了至少一份新草稿 / **2** 用法错误、还没有报告、报告或 `issues.json` 坏了、预填链接超 8192 字节、取不到仓库 slug。
 
 ## 上报内容白名单
 

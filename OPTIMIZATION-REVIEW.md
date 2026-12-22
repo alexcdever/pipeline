@@ -1,5 +1,7 @@
 # pipeline 技能文档优化方案
 
+> 一次性评审稿：记的是当时那份文档的状态，里面的节名、数值与结论都可能已经过时。权威以 `SKILL.md` 与 `README.md`「哪里说了算」为准，别拿这份当规范。
+
 审查对象：D:\Projects\Skills\pipeline 下的 SKILL.md / GLOSSARY.md / README.md / RECOVERY.md / TESTING.md / ENVIRONMENT.md / PROTOCOL.md / FLAKY.md / MIGRATION.md（合计 1311 行）。
 
 三层目标（下文简称）：目标1 = 降低人类开发者的决策成本与精力消耗（最终目的）；目标2 = 把执行外包给子代理，节约主代理上下文（主要手段）；目标3 = 用流程管控任务完成质量（约束条件）。

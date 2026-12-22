@@ -21,6 +21,25 @@
 | `MIGRATION.md` | 从前一版（带 `pipeline_tools` 的那版）迁过来的一次性清理清单。**不是契约的一部分** |
 | `EVAL.md` | 评估口径：技能自身的数据落在哪、指标叫什么、什么叫异常、什么要上报、上报的草稿长什么样。**只管口径，时机归 `SKILL.md`** |
 
+## 哪里说了算
+
+同一件事只在一个文件里说全，别处指过来。加新内容前先看它属于哪一类：
+
+| 事实 | 主人 |
+|---|---|
+| 规则与判据（该做什么、什么算完成、例外） | `SKILL.md` |
+| 词义 | `GLOSSARY.md` |
+| 测试分档、push 检查判据、结构判据的工具机制 | `TESTING.md` |
+| 执行结果字段 | `PROTOCOL.md` |
+| 平台事实（git、Windows/PowerShell、包管理器、宿主执行层的实测行为） | `ENVIRONMENT.md` |
+| 残留怎么处置 | `RECOVERY.md` |
+| 技能自身的数据、run 记录、指标、上报 | `EVAL.md` |
+| 工具怎么调用（命令、参数、退出码） | `tools/README.md` |
+
+会变的数（阈值、次数、时限、行数上限、字节数）只出现在它的主人那里，别处写指针或者不写数。
+
+**这八类之外还有一类：副本。** `FLAKY.md`、`templates/*.md`、`MIGRATION.md` 会被复制到技能目录之外、在没有 `SKILL.md` 的地方使用，所以允许它们自带一份判据——但必须在文首写明它是副本、冲突时以谁为准。没写这句声明的重复，算没守住这张表。
+
 ## 用词也归它管
 
 契约里有一节「用词」：这套流程产出的文字用日常的中文词、不自造缩写（不写 AC、TQ 这类，缩写第一次出现就判错）、项目里的东西用它本来的名字、编号不当名字用；写给人类开发者的话按他不熟这套流程来写——不默认他认得内部的比喻和说法。**下游多半是 AI**，写下来的话会被下一轮的 AI 当成「已经确立的说法」再抄一遍，所以这条约定待在 `SKILL.md` 里，不放成一份没人会点开的风格文档。
@@ -45,11 +64,7 @@
 node tools/lint.js --repo-root <worktree 路径> [--base <主分支>] [--id <任务名>] [--set <键>=<值>]
 ```
 
-四项检查：`.pipeline/` 四文件齐且非空、`scope_check.js` 的 `outOfScope` 为空、`executor.md` 与 `reviewer.md` 各记了全量测试命令与退出码。全过退 0，任何一项不过退 1（那一项 `ok: false`，`detail` 说清缺什么），参数识别不了退 2。
-
-记录写到 `tools/paths.js` 算出的那个桶目录下的 `runs/`，文件名 `<时间>-<任务名>.json`：`task`/`branch`/`finishedAt`/`skillVersion`/`docHash`/`lintVersion`/`env`/`sizeBucket`/`changedLines`/`checks`/`metrics`/`pending`/`verdict`。十个指标脚本不猜、初始全是 `null`，事后用 `--set human_interrupts=2` 这样的参数补进最新那份记录里（**不新写记录**）。`--set` 只认那十个指标键（`verdict`/`checks`/`schema` 这些结论不许改：一个笔误就能把不合格记录洗成合格的），值只认十进制数字、其余原样存字符串，键或值不合规退 2 且不写盘。字段口径见 `EVAL.md`「run 记录」，用法细节见 `tools/README.md`。
-
-**`PIPELINE_DATA_ROOT` 是给测试用的**：设了它就顶替用户级数据目录（桶结构照旧），测试才不会往真实数据目录里写记录。**正常使用不该设**——设了，跨任务看基线时会找不到数据。
+查什么、`--set` 的边界、run 记录的字段，都在 `EVAL.md`「run 记录」；`PIPELINE_DATA_ROOT` 的用途在 `EVAL.md`「数据落在哪」；命令参数与退出码见 `tools/README.md`。这里不重列。
 
 ## 本仓库自己的测试
 
