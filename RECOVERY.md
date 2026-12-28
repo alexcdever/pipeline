@@ -27,7 +27,7 @@
 | 本会话里出现过这个 `<id>` | —— |
 | `task.md` 里写着 | 找 `.pipeline/task.md` |
 | **`.pipeline/task.md` 在场本身** | 只有本技能写这个文件，见到就算 |
-| **`info/exclude` 里有带 `<id>` 的条目** | `git rev-parse --git-common-dir` 指的 `info/exclude` 里搜 `<id>`；本技能按 `<id>` 命名条目，这是跨会话最可靠的指纹 |
+| **`info/exclude` 里有带 `<id>` 的条目** | `git rev-parse --git-common-dir` 指的 `info/exclude` 里搜 `<id>`；本技能按 `<id>` 命名条目，这是跨会话最可靠的指纹。v1.43 起本技能写的条目上一行带 `# pipeline:<id>` 注释；没有注释、又对不上任何未关闭任务的旧条目按项目自己的条目对待，不算残留 |
 | **分支名或 reflog 命中** | `git branch --list '*<id>*'`、`git reflog --all` 里找这个 `<id>` |
 | **目录里有本技能的指纹文件** | `.git` 文件内容形如 `gitdir: .../worktrees/<id>`，或 `.pipeline/` 目录在 |
 

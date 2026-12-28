@@ -4,7 +4,7 @@
 // 输出: { sources, hits: [{source, id, evidence}], verdict }
 const { spawnSync } = require('node:child_process');
 const { readdirSync, readFileSync, existsSync } = require('node:fs');
-const { join } = require('node:path');
+const { join, isAbsolute } = require('node:path');
 
 function arg(n, def) { const i = process.argv.indexOf('--' + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : def; }
 const repo = arg('repo');
@@ -13,7 +13,8 @@ if (!repo) { console.error('usage: --repo <main worktree root> [--id <id>]'); pr
 function git(dir, a) { const r = spawnSync('git', a, { cwd: dir, encoding: 'utf8' }); return r.status === 0 ? r.stdout : ''; }
 function commonDir() {
   const out = git(repo, ['rev-parse', '--git-common-dir']).trim();
-  return out || join(repo, '.git');
+  if (!out) return join(repo, '.git');
+  return isAbsolute(out) ? out : join(repo, out);
 }
 
 const hits = [];
@@ -40,16 +41,25 @@ for (const b of git(repo, ['branch', '--format=%(refname:short)']).split(/\r?\n/
   if (b === main) continue;
   if (/^[a-z0-9][a-z0-9-]*$/.test(b) && (!filterId || b === filterId)) hits.push({ source: 'branch', id: b, evidence: b });
 }
-// 4) info/exclude 带任务标识的条目
+// 4) info/exclude 带任务标识的条目：认「上一行有 # pipeline:<id> 注释」的条目，
+//    以及 id 能对上未关闭任务（worktree 登记/目录/分支）的旧式条目；其余的算项目自己的条目。
 const ex = join(commonDir(), 'info', 'exclude');
+const unrelated = [];
 if (existsSync(ex)) {
+  const known = new Set(hits.map((h) => h.id));
+  let markedId = null;
   for (const line of readFileSync(ex, 'utf8').split(/\r?\n/)) {
     const t = line.trim();
-    if (!t || t.startsWith('#')) continue;
+    if (!t) { markedId = null; continue; }
+    const marker = /^#\s*pipeline:([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(t);
+    if (marker) { markedId = marker[1]; continue; }
+    if (t.startsWith('#')) continue;
     const m = /([a-z0-9][a-z0-9-]+)/.exec(t);
-    if (m && (!filterId || m[1] === filterId)) hits.push({ source: 'info-exclude', id: m[1], evidence: t });
+    const id = markedId || (m && known.has(m[1]) ? m[1] : null);
+    if (!id) { unrelated.push(t); continue; }
+    if (!filterId || id === filterId) hits.push({ source: 'info-exclude', id, evidence: t });
   }
 }
 const byId = {};
 for (const h of hits) (byId[h.id] ||= []).push(h);
-console.log(JSON.stringify({ filterId: filterId || null, hits, byId, verdict: hits.length ? 'residual-found' : 'clean' }, null, 2));
+console.log(JSON.stringify({ filterId: filterId || null, hits, byId, unrelated, verdict: hits.length ? 'residual-found' : 'clean' }, null, 2));
