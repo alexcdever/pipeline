@@ -7,12 +7,12 @@
 | `wait_check.js` | 等子代理回报期间判「在干活还是卡住了」：读三条信号、两个时限、检查节奏与进程状态，输出 `in-progress / stalled-dead / stalled-livelock / absolute-limit` | 「流程」第 4 步、第 5 步 |
 | `scope_check.js` | 范围核对的集合差：实际改动集 − `task.md` scope 块 − 已声明作废提交，输出 `outOfScope` / 干净 / 仅含作废项 | 「流程」第 5 步 |
 | `residual_scan.js` | 「恢复」四发现源盘点，输出命中表 | 「`.pipeline/`」一节「恢复」 |
-| `cleanup.js` | 第 7 步保序清场：取条目 → 停进程 → 清产物 → 删 exclude → 摘链接 → `worktree remove --force` → `branch -D`，每步读回校验、失败报「停在第几步」（临时日志由主代理在脚本成功之后按开头抄下的路径删除） | 「流程」第 7 步 |
+| `cleanup.js` | 第 7 步保序清场：取条目 → 停进程 → 清产物 → 删 exclude → 摘链接（只摘 worktree 自己的链接，不穿 junction 进主树）→ `worktree remove --force` → `branch -D`，每步读回校验、失败报「停在第几步」（临时日志由主代理在脚本成功之后按开头抄下的路径删除） | 「流程」第 7 步 |
 | `paths.js` | 技能自身数据的落点解析：用户级数据目录（Windows/macOS/Linux 三处）、按主工作树真实路径哈希分桶（同一个仓库的所有 worktree 共用一个桶）。别的脚本通过 `require` 拿路径；设了环境变量 `PIPELINE_DATA_ROOT` 就顶替用户级数据目录（**只给测试用**） | `EVAL.md`「数据落在哪」 |
 | `lint.js` | 任务收尾的四项确定性检查（四文件齐、范围没越、执行者与审查者各记了全量测试命令与退出码），写一份 run 记录到桶的 `runs/` 下；退出码 0 全过 / 1 有项不过 / 2 用法错误 | `EVAL.md`「run 记录」 |
 | `report.js` | 从 `runs/` 的逐任务记录算滚动基线，照 `EVAL.md`「上报判定」判出「该上报的信号」，写一份待审草稿到桶的 `reports/` 下；退出码 0 没命中 / 1 有命中 / 2 用法错误、没有记录、记录坏了 | `EVAL.md`「上报判定」 |
 | `issue.js` | 读最新一份报告「## 上报字段」里的命中，每条生成一份草稿到桶的 `issues/` 下、打印一条 GitHub 预填链接，按指纹记账去重；退出码 0 没有新草稿 / 1 生成了新草稿 / 2 用法错误、没有报告、报告或记账坏了、链接超 8192 字节、取不到仓库 | `EVAL.md`「上报通道」 |
-| `structure_tools.js` | 把结构判据三个工具（unclebob/crapper、dryer、mutator）并排克隆到 `<worktree>/.pipeline/tools/`，输出各自提交号；`--update` 拉最新。退出码 0 成功 / 1 有仓库失败 / 2 用法错误 | `TESTING.md`「结构判据是另外一类」 |
+| `structure_tools.js` | 把结构判据三个工具（unclebob/crapper、dryer、mutator）并排克隆到 `<worktree>/.pipeline/tools/`，输出各自提交号；`--update` 拉最新；`--source <dir>` 从同机已有克隆复制（改写 `.venv` editable 路径）。退出码 0 成功 / 1 有仓库失败 / 2 用法错误 | `TESTING.md`「结构判据是另外一类」 |
 
 脚本与契约冲突时以契约为准——脚本只是执行器，判据、顺序、例外都由契约写死。
 
