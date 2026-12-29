@@ -84,7 +84,7 @@
 
 两条关系（≤ 绝对阈值、≤ 基线）与 `mutator` 为什么只比「前后一致」，都写在 `SKILL.md`「结构判据」一节，这里不重述。
 
-**分发形态：这三个工具本身不走包管理、不在 PyPI 上**（它们的依赖仍走 pip）。 三个工具各是一个仓库，根目录一个可执行脚本（`./crapper`、`./dryer`、`./mutator`），**脚本首次运行时在脚本自己所在的目录建 `.venv`**（`$(dirname $0)/.venv`，与当前工作目录无关）并把自己装进去；之后直接复用，不再安装。支持 Clojure、Java、Go、TypeScript、Rust、Python，一次运行按文件后缀识别语言。
+**分发形态：这三个工具本身不走包管理、不在 PyPI 上**（它们的依赖仍走 pip）。 三个工具各是一个仓库，根目录一个可执行脚本（`./crapper`、`./dryer`、`./mutator`），**脚本首次运行时在脚本自己所在的目录建 `.venv`**（`$(dirname $0)/.venv`，与当前工作目录无关）并把自己装进去；之后直接复用，不再安装。支持 Clojure、Java、Go、TypeScript、Rust、Python、Swift，一次运行按文件后缀识别语言。**仓库地址**：`https://github.com/unclebob/crapper`、`https://github.com/unclebob/dryer`、`https://github.com/unclebob/mutator`（0BSD；`mutator` 的默认分支是 `main`，另两个是 `master`）。克隆用 `node tools/structure_tools.js --worktree <worktree>`——它把三个仓库并排放进 `<worktree>/.pipeline/tools/` 并打印各自提交号，`--update` 拉最新。产出分别是 `.metrics/crap.edn`、`.metrics/dry.edn`、`.metrics/mutate/<namespace>.edn`；`mutator` 的退出码 0 是存活体全杀掉、2 是基线测试失败、3 是有存活体。**已知问题**：`tree-sitter-language-pack` 2.x 移除了 `download` 接口，首次运行可能报 `ImportError: cannot import name 'download'`；在该工具的 `.venv` 里装 `tree-sitter-language-pack<2`（2026-12 实测 1.29.0 可用）即可。
 
 **装在哪：`<worktree>/.pipeline/tools/`，三个仓库并排克隆。** 落点与理由见 `SKILL.md`「结构判据」一节；这里只记操作事实：
 
