@@ -44,9 +44,11 @@ const mergeBaseDiff = diffNames(worktree, base + '...' + branch);
 const commitFiles = nameOnly(worktree, base + '..' + branch);
 const changed = new Set([...mergeBaseDiff, ...commitFiles]);
 
+// 只豁免作废提交自身碰过的文件（不是它之后的所有提交）：先取该提交的 diff-tree 文件名。
 const deprecatedFiles = new Set();
 for (const sha of deprecated) {
-  for (const f of nameOnly(worktree, sha + '..HEAD')) deprecatedFiles.add(f);
+  const out = git(worktree, ['show', '--pretty=format:', '--name-only', sha]);
+  for (const f of out.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) deprecatedFiles.add(f);
 }
 function inScope(f) {
   return scope.some(s => f === s || f.startsWith(s.endsWith('/') ? s : s + '/'));

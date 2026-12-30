@@ -105,15 +105,52 @@ function lockFile(file) {
 }
 function isMainRef(ref) { return ref === 'refs/heads/main' || ref === 'refs/heads/master'; }
 
+function charterOf(repo) {
+  let text;
+  try { text = readFileSync(join(repo, 'AGENTS.md'), 'utf8'); } catch { return null; }
+  const m = /^##[ \t]*测试[ \t]*$/m.exec(text);
+  if (!m) return null;
+  const rest = text.slice(m.index + m[0].length);
+  const next = /^##[ \t]/m.exec(rest);
+  const sec = next ? rest.slice(0, next.index) : rest;
+  const fullLine = /^[ \t]*-[ \t]*全量集合[：:][ \t]*(.*)$/m.exec(sec);
+  const statLine = /^[ \t]*-[ \t]*静态检查[：:][ \t]*(.*)$/m.exec(sec);
+  const tickAll = (line) => {
+    if (!line) return null;
+    if (/无静态检查/.test(line[1])) return null;
+    const ticks = [...line[1].matchAll(/`([^`]+)`/g)].map((x) => x[1]);
+    return ticks.length ? ticks.join(' && ') : null;
+  };
+  return { full: tickAll(fullLine), static: tickAll(statLine) };
+}
+
 function cmdRun(repo, stateDir) {
   const command = arg('command');
   if (!command) throw new Error('run 需要 --command "<全量命令>"');
   const statics = flagValues('static');
   const timeoutSec = Number(arg('timeout-seconds', '0')) || 0;
-  const ref = normRef(repo, arg('ref') || git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']));
   const receiptFile = join(stateDir, 'test-receipt.json');
   const mainFile = join(stateDir, 'main-full.json');
   const lock = join(stateDir, 'receipt.lock');
+  // 回执必须绑定项目测试章程的全量命令与静态检查命令：局部测试、子集命令不能签发全量回执。
+  const charter = charterOf(repo);
+  if (!charter || !charter.full) {
+    console.error('找不到测试章程（AGENTS.md「测试」节）的全量集合命令，不能签发全量回执');
+    process.exit(2);
+  }
+  if (command !== charter.full) {
+    console.error('--command 与章程全量集合命令不一致；回执只认章程全量命令：' + charter.full);
+    process.exit(2);
+  }
+  if (charter.static) {
+    if (statics.length !== 1 || statics[0] !== charter.static) {
+      console.error('--static 必须且只能传章程静态检查命令原文：' + charter.static);
+      process.exit(2);
+    }
+  } else if (statics.length) {
+    console.error('章程记「无静态检查」，不接受 --static');
+    process.exit(2);
+  }
   if (!lockFile(lock)) {
     console.error('另一个全量验证正在写回执（锁在 ' + lock + '）');
     process.exit(1);
@@ -125,6 +162,14 @@ function cmdRun(repo, stateDir) {
     const status = git(repo, ['status', '--porcelain']);
     if (status) throw new Error('工作区不干净，不能跑全量回执：' + status.split('\n')[0]);
     const commit = git(repo, ['rev-parse', 'HEAD']);
+    const curBranch = git(repo, ['symbolic-ref', '-q', '--short', 'HEAD']);
+    const ref = normRef(repo, arg('ref') || ('refs/heads/' + curBranch));
+    if (ref.startsWith('refs/heads/')) {
+      if (curBranch !== ref.slice('refs/heads/'.length)) throw new Error('要签发回执的 ref（' + ref + '）与当前检出分支（' + curBranch + '）不一致');
+      if (git(repo, ['rev-parse', ref]) !== commit) throw new Error('ref 尖端与 HEAD 不一致');
+    } else if (ref !== 'HEAD' && git(repo, ['rev-parse', ref]) !== commit) {
+      throw new Error('ref 尖端与 HEAD 不一致');
+    }
     const tree = git(repo, ['rev-parse', 'HEAD^{tree}']);
     const env = envInfo(repo);
     const startedAt = new Date().toISOString();
@@ -158,22 +203,22 @@ function cmdRun(repo, stateDir) {
       }
       result = { ok: false, reason: failure.reason, runs, log: logFile, seconds };
       process.exitCode = 1;
-      return;
+    } else {
+      const receipt = {
+        schema: 2, scope: 'full', status: 'passed', exit: 0,
+        repo: stateDir, ref, branch: ref.replace(/^refs\/heads\//, ''),
+        commit, tree, host: env.host, platform: env.platform, arch: env.arch, node: env.node,
+        lockfiles: env.lockfiles, fingerprint: env.fingerprint,
+        commands: { full: command, static: statics },
+        startedAt, finishedAt, seconds, runs, log: logFile,
+      };
+      writeAtomic(receiptFile, receipt);
+      if (isMainRef(ref)) {
+        writeAtomic(mainFile, { schema: 1, ref, lastFull: { commit, tree, finishedAt, host: env.host }, lastFailure: null });
+      }
+      result = { ok: true, receiptPath: receiptFile, receipt };
+      process.exitCode = 0;
     }
-    const receipt = {
-      schema: 2, scope: 'full', status: 'passed', exit: 0,
-      repo: stateDir, ref, branch: ref.replace(/^refs\/heads\//, ''),
-      commit, tree, host: env.host, platform: env.platform, arch: env.arch, node: env.node,
-      lockfiles: env.lockfiles, fingerprint: env.fingerprint,
-      commands: { full: command, static: statics },
-      startedAt, finishedAt, seconds, runs, log: logFile,
-    };
-    writeAtomic(receiptFile, receipt);
-    if (isMainRef(ref)) {
-      writeAtomic(mainFile, { schema: 1, ref, lastFull: { commit, tree, finishedAt, host: env.host }, lastFailure: null });
-    }
-    result = { ok: true, receiptPath: receiptFile, receipt };
-    process.exitCode = 0;
   } catch (e) {
     console.error(e.message);
     result = { ok: false, error: e.message };
@@ -207,6 +252,17 @@ function cmdVerify(repo, stateDir) {
     if (receipt.platform !== env.platform || receipt.arch !== env.arch) reasons.push('平台或架构不一致');
     if (receipt.node !== env.node) reasons.push('node 版本不一致');
     if (receipt.fingerprint !== env.fingerprint) reasons.push('依赖锁文件指纹与回执不一致');
+    if (!receipt.commands || typeof receipt.commands.full !== 'string' || !receipt.commands.full) reasons.push('回执缺少 commands.full');
+    if (!Array.isArray(receipt.runs) || receipt.runs.length === 0) reasons.push('回执缺少执行记录 runs');
+    else if (!receipt.runs.every((x) => x && x.exit === 0)) reasons.push('回执里有非 0 或缺失的退出码');
+    const charter = charterOf(repo);
+    if (charter && charter.full) {
+      if (receipt.commands && receipt.commands.full !== charter.full) reasons.push('全量命令与测试章程不一致');
+      const st = receipt.commands && Array.isArray(receipt.commands.static) ? receipt.commands.static : [];
+      if (charter.static) {
+        if (st.length !== 1 || st[0] !== charter.static) reasons.push('静态检查命令与测试章程不一致');
+      } else if (st.length) reasons.push('章程记无静态检查，但回执带静态检查命令');
+    }
     if (wantCommand && receipt.commands && receipt.commands.full !== wantCommand) reasons.push('全量命令与回执不一致');
     if (wantRef) {
       if (receipt.ref !== wantRef) reasons.push('ref 与回执不一致（回执 ' + receipt.ref + '，现在 ' + wantRef + '）');

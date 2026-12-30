@@ -137,20 +137,36 @@ function verificationModeOf(taskText) {
   return null;
 }
 
-// 第 3、4 项：文档里同时有那条命令的原文（大套件档选跑时允许记「影响集」），和一处「退出码 / exit code」后跟数字。
+// 第 3、4 项：文档里要有验证命令原文（大套件档选跑时允许「影响集」），且同一处（命令行起往后最多两行）出现「退出码 0」。
+// 非 0 退出码、或只写了别的命令的退出码（如 git status 退出码 0 而 npm test 未跑）不算通过。
 function checkRecordedFullTest(id, docName, docText, command, taskText) {
   if (taskText === null) return { id, ok: false, detail: '读不到 .pipeline/task.md' };
   if (command === null) return { id, ok: false, detail: 'task.md 里没记全量测试命令' };
   if (docText === null) return { id, ok: false, detail: '没有 .pipeline/' + docName };
   const mode = verificationModeOf(taskText);
-  const hasCommand = docText.includes(command) || (mode === 'impact' && docText.includes('影响集'));
-  const exit = /(?:退出码|exit code)[ \t]*[:：]?[ \t]*(-?\d+)/i.exec(docText);
-  if (hasCommand && exit) {
-    return { id, ok: true, detail: docName + ' 记了验证命令与退出码 ' + exit[1] };
+  const lines = docText.split(/\r?\n/);
+  let hasCommand = false;
+  let okZero = false;
+  let bad = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let pos = line.indexOf(command);
+    if (pos < 0 && mode === 'impact') pos = line.indexOf('影响集');
+    if (pos < 0) continue;
+    hasCommand = true;
+    const window = [line.slice(pos), ...lines.slice(i + 1, i + 3)].join('\n');
+    if (/未跑|没跑|没有跑|not run/i.test(window)) { bad = '写了未跑'; continue; }
+    const m = /(?:退出码|exit code|exit)[ \t]*[:：]?[ \t]*(-?\d+)/i.exec(window);
+    if (m) {
+      if (Number(m[1]) === 0) okZero = true;
+      else bad = '退出码 ' + m[1];
+    }
   }
+  if (hasCommand && okZero) return { id, ok: true, detail: docName + ' 记了验证命令与退出码 0' };
   const lacking = [];
   if (!hasCommand) lacking.push('没记全量测试命令「' + command + '」' + (mode === 'impact' ? '或影响集' : ''));
-  if (!exit) lacking.push('没记退出码（要「退出码」或「exit code」后跟一个数字）');
+  else if (bad) lacking.push('验证记录的退出码不是 0（' + bad + '）');
+  else lacking.push('没记退出码 0（验证命令后要写「退出码 0」）');
   return { id, ok: false, detail: docName + ' ' + lacking.join('、') };
 }
 
