@@ -12,7 +12,7 @@
 | `lint.js` | 任务收尾的四项确定性检查（四文件齐、范围没越、执行者与审查者各记了全量测试命令与退出码），写一份 run 记录到桶的 `runs/` 下；退出码 0 全过 / 1 有项不过 / 2 用法错误 | `EVAL.md`「run 记录」 |
 | `report.js` | 从 `runs/` 的逐任务记录算滚动基线，照 `EVAL.md`「上报判定」判出「该上报的信号」，写一份待审草稿到桶的 `reports/` 下；退出码 0 没命中 / 1 有命中 / 2 用法错误、没有记录、记录坏了 | `EVAL.md`「上报判定」 |
 | `issue.js` | 读最新一份报告「## 上报字段」里的命中，每条生成一份草稿到桶的 `issues/` 下、打印一条 GitHub 预填链接，按指纹记账去重；退出码 0 没有新草稿 / 1 生成了新草稿 / 2 用法错误、没有报告、报告或记账坏了、链接超 8192 字节、取不到仓库 | `EVAL.md`「上报通道」 |
-| `structure_tools.js` | 把结构判据三个工具（unclebob/crapper、dryer、mutator）并排克隆到 `<worktree>/.pipeline/tools/`，输出各自提交号；`--update` 拉最新；`--source <dir>` 从同机已有克隆复制（改写 `.venv` editable 路径）。退出码 0 成功 / 1 有仓库失败 / 2 用法错误 | `TESTING.md`「结构判据是另外一类」 |
+| `structure_tools.js` | 把结构判据三个工具（unclebob/crapper、dryer、mutator）并排装进 `<worktree>/.pipeline/tools/`，输出各自提交号；`--update` 拉最新；`--source <dir>` 从同机已有克隆复制（改写 `.venv` editable 路径）；`--offline` 只从 `--source`/共享缓存复制；`--seed-cache` 把成功后的三仓库存进共享缓存（`$PIPELINE_STRUCTURE_CACHE`，缺省 `~/.cache/pipeline/structure-tools` 或 `%LOCALAPPDATA%\pipeline\structure-tools`）；git clone 失败自动回退用缓存。退出码 0 成功 / 1 有仓库失败 / 2 用法错误 | `TESTING.md`「结构判据是另外一类」 |
 | `test_receipt.js` | 全量测试回执：`write` 在主树复验通过后写 `<git-common-dir>/pipeline/test-receipt.json`（commit/tree/command/host/finishedAt/exit，工作区不干净拒绝写）；`verify` 核 HEAD、`HEAD^{tree}`、工作区干净、命令与有效期（缺省 24h），全过 exit 0 才可复用主树复验的绿。退出码 0 通过 / 1 不通过 / 2 用法错误 | `TESTING.md`「push 前那道检查要满足什么」 |
 
 脚本与契约冲突时以契约为准——脚本只是执行器，判据、顺序、例外都由契约写死。
