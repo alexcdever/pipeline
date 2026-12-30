@@ -122,7 +122,7 @@ test('task.md 里没记全量测试命令：第 3、4 项都不过，detail 说�
   });
 });
 
-test('不是 git 仓库：scope 与 changedLines 都按「跑不起来」办，不放过', () => {
+test('不是 git 仓库：状态落点取不到，lint 以用法错误退出（2），不回退用户目录、不写记录', () => {
   withTempDir((dir) => {
     const repo = path.join(dir, 'plain');
     fs.mkdirSync(path.join(repo, '.pipeline'), { recursive: true });
@@ -130,13 +130,10 @@ test('不是 git 仓库：scope 与 changedLines 都按「跑不起来」办，�
       fs.writeFileSync(path.join(repo, '.pipeline', name), '# ' + name + '\n\n- 内容\n');
     }
     fs.writeFileSync(path.join(repo, '.pipeline', 'task.md'),
-      '# t\n\n## 非描述性记录\n\n- 全量测试命令：\`node --test "test/*.test.js"\`\n');
+      '# t\n\n## 非描述性记录\n\n- 全量测试命令：`node --test "test/*.test.js"`\n');
     const result = runLint(['--repo-root', repo], { dataRoot: path.join(dir, 'data') });
-    assert.strictEqual(result.status, 1, '一项跑不起来就不该退 0');
-    const record = JSON.parse(result.stdout);
-    assert.strictEqual(checkById(record, 'scope').ok, false);
-    assert.ok(checkById(record, 'scope').detail.trim().length > 0, 'detail 要带原始错误');
-    assert.strictEqual(record.changedLines, null);
-    assert.strictEqual(record.sizeBucket, null);
+    assert.strictEqual(result.status, 2, '不是 git 仓库算用法错误');
+    assert.match(result.stderr, /不是 git 仓库/);
+    assert.strictEqual(result.stdout.trim(), '');
   });
 });

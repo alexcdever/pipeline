@@ -130,3 +130,19 @@ git add -A
 git commit -m "清除 pipeline v0.18 残留"
 ```
 
+
+
+## v2.0 存储迁移（用户级数据目录 → 仓库公共 git 目录）
+
+v2.0 起 pipeline 的运行状态全部落在每个仓库自己的 `<git-common-dir>/pipeline/`（`queue.md`、回执、周期状态、`runs/ reports/ issues/ baseline.json`、`cache/structure-tools/`），不再读写用户级数据目录。
+
+旧数据**不删、不自动搬**。要保留旧指标/报告/建议的，显式跑一次迁移（默认演练，`--apply` 才写）：
+
+```bash
+node tools/migrate.js --repo-root <主工作树> [--from <旧数据根>] [--apply]
+```
+
+- `--from` 不写时按 v1 平台规则取：Windows `%LOCALAPPDATA%\pipeline`；macOS `~/Library/Application Support/pipeline`；Linux `$XDG_STATE_HOME/pipeline` 或 `~/.local/state/pipeline`。
+- 只复制确认归属本仓库的 `projects/<按主树真实路径哈希>/` 下的 `runs/`、`reports/`、`issues/`、`issues.json`、`baseline.json`；不覆盖新位置已有文件；不删旧文件。
+- 不迁移回执（旧回执 schema 1 已失效）与 `cache/structure-tools`（按需重建）。
+- 幂等：再跑一次不会重复写。迁移后旧目录可自行处置（pipeline 不再读取）。

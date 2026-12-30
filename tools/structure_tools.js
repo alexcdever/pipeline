@@ -5,8 +5,9 @@
 //             .venv 里 editable 安装的绝对路径会改写到新位置，来源目录与提交号会记进输出。
 //   --offline: 不尝试 git clone，只从 --source 或共享缓存复制。
 //   --seed-cache: 本趟成功之后的三个仓库另存一份到共享缓存（.venv 路径改指缓存），供以后离线/克隆失败时复制。
-// 共享缓存目录：$PIPELINE_STRUCTURE_CACHE，缺省 mac/Linux 为 ${XDG_CACHE_HOME:-~/.cache}/pipeline/structure-tools，
-//               Windows 为 %LOCALAPPDATA%\pipeline\structure-tools。git clone 失败时自动回退用它。
+// 共享缓存目录：<git-common-dir>/pipeline/cache/structure-tools（同一仓库的所有 worktree 共用，
+// 不同仓库隔离）。$PIPELINE_STRUCTURE_CACHE 只给测试用；正常运行不设，也不读 ~/.cache / LOCALAPPDATA。
+// git clone 失败时自动回退用它。
 // 输出: JSON { target, cache, tools: [{name,url,dir,commit,reusedFrom?,venvPathsRewritten?}], errors }
 // 退出码: 0 成功 / 1 有仓库失败 / 2 用法错误
 const { spawnSync } = require('node:child_process');
@@ -14,7 +15,7 @@ const {
   existsSync, mkdirSync, cpSync, readdirSync, readFileSync, writeFileSync, statSync, rmSync,
 } = require('node:fs');
 const { join, resolve } = require('node:path');
-const os = require('node:os');
+const paths = require('./paths');
 
 const REPOS = [
   { name: 'crapper', url: 'https://github.com/unclebob/crapper.git' },
@@ -31,14 +32,9 @@ function git(dir, args) {
   if (r.status !== 0) throw new Error(String(r.stderr || r.stdout || 'git failed').trim().split('\n')[0]);
   return String(r.stdout).trim();
 }
-function defaultCacheDir() {
+function defaultCacheDir(worktree) {
   if (process.env.PIPELINE_STRUCTURE_CACHE) return resolve(process.env.PIPELINE_STRUCTURE_CACHE);
-  if (process.platform === 'win32') {
-    const base = process.env.LOCALAPPDATA || process.env.APPDATA || process.env.USERPROFILE || os.homedir();
-    return join(base, 'pipeline', 'structure-tools');
-  }
-  const xdg = process.env.XDG_CACHE_HOME || join(os.homedir(), '.cache');
-  return join(xdg, 'pipeline', 'structure-tools');
+  return paths.cacheStructureDir(worktree);
 }
 
 // 把 .venv 里指向旧位置的 editable 路径与脚本 shebang 改写指向新目录
@@ -93,7 +89,13 @@ function main() {
     console.error('--source 目录不存在：' + source);
     process.exit(2);
   }
-  const cacheDir = defaultCacheDir();
+  let cacheDir;
+  try {
+    cacheDir = defaultCacheDir(root);
+  } catch (e) {
+    console.error('取不到共享缓存目录（' + e.message + '）；worktree 必须在 git 仓库里');
+    process.exit(2);
+  }
   const target = join(root, '.pipeline', 'tools');
   mkdirSync(target, { recursive: true });
   const out = { target, cache: cacheDir, tools: [], errors: [] };

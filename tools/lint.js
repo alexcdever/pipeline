@@ -127,18 +127,29 @@ function fullTestCommandOf(taskText) {
   return tick ? tick[1] : null;
 }
 
-// 第 3、4 项：文档里同时有那条命令的原文，和一处「退出码 / exit code」后跟数字。
+// 验证方式：task.md 非描述性记录里的「- 验证方式：」行。含「影响集」记为 impact，含「全量」记为 full，否则 null。
+function verificationModeOf(taskText) {
+  if (!taskText) return null;
+  const line = /^[ \t]*-[ \t]*验证方式：[ \t]*(.*)$/m.exec(taskText);
+  if (!line) return null;
+  if (/影响集/.test(line[1])) return 'impact';
+  if (/全量/.test(line[1])) return 'full';
+  return null;
+}
+
+// 第 3、4 项：文档里同时有那条命令的原文（大套件档选跑时允许记「影响集」），和一处「退出码 / exit code」后跟数字。
 function checkRecordedFullTest(id, docName, docText, command, taskText) {
   if (taskText === null) return { id, ok: false, detail: '读不到 .pipeline/task.md' };
   if (command === null) return { id, ok: false, detail: 'task.md 里没记全量测试命令' };
   if (docText === null) return { id, ok: false, detail: '没有 .pipeline/' + docName };
-  const hasCommand = docText.includes(command);
+  const mode = verificationModeOf(taskText);
+  const hasCommand = docText.includes(command) || (mode === 'impact' && docText.includes('影响集'));
   const exit = /(?:退出码|exit code)[ \t]*[:：]?[ \t]*(-?\d+)/i.exec(docText);
   if (hasCommand && exit) {
-    return { id, ok: true, detail: docName + ' 记了全量测试命令与退出码 ' + exit[1] };
+    return { id, ok: true, detail: docName + ' 记了验证命令与退出码 ' + exit[1] };
   }
   const lacking = [];
-  if (!hasCommand) lacking.push('没记全量测试命令「' + command + '」');
+  if (!hasCommand) lacking.push('没记全量测试命令「' + command + '」' + (mode === 'impact' ? '或影响集' : ''));
   if (!exit) lacking.push('没记退出码（要「退出码」或「exit code」后跟一个数字）');
   return { id, ok: false, detail: docName + ' ' + lacking.join('、') };
 }
@@ -282,6 +293,12 @@ function main() {
     console.error('--repo-root 不存在或不可读: ' + (opts.repoRoot || process.cwd()));
     process.exit(2);
   }
+  try {
+    paths.projectDir(repoRoot);
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
 
   if (opts.sets.length) {
     applySets(repoRoot, opts.sets);
@@ -320,6 +337,7 @@ function main() {
     },
     sizeBucket,
     changedLines,
+    verification: { mode: verificationModeOf(taskText) },
     checks,
     metrics,
     pending: pendingOf(metrics),

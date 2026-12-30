@@ -80,9 +80,13 @@
 
 - **退出码只说明进程正常退出。** 测试数量、失败用例、构建产物、迁移状态都不在退出码里，只能从测试工具的机器可读输出、项目适配器或明确的后置验证里拿——通用 `preview` 里推断不出来。判据见 `SKILL.md` 第 6 条与 `PROTOCOL.md`「业务语义在哪里」。
 - **系统临时目录会被回收。** 长输出日志放在那里，过一段时间可能就读不到；日志读不到时按证据缺失处理、重跑取回（`SKILL.md`「证据与恢复」）。
-- **`--no-verify` 这类开关只要存在就一定会被用。** 纯钩子方案挡得住「忘了跑」，挡不住「故意不跑」，人类开发者手工 push、别的 agent push 都绕得过去。这就是 push 前那道检查必须由项目侧自动化强制的原因（`SKILL.md` 第 12 条、`TESTING.md`「push 前那道检查要满足什么」）。
-- **装好的钩子不等于生效。** 实测到的四种静默放行：路径写错、可执行位没设、在 worktree 里钩子目录不生效、CI 配了但没设成必需检查。所以验证只有一个办法——故意让它失败一次（`TESTING.md` 同一节）。
+- **`--no-verify` 这类开关只要存在就一定会被用。** 纯钩子方案挡得住「忘了跑」，挡不住「故意不跑」，人类开发者手工 push、别的 agent push 都绕得过去。这就是「进入共享主干前要有不可绕过的验证门禁」的原因（`SKILL.md` 第 12 条、`TESTING.md`「进入共享主干前的验证」）。没有 CI 的项目由本地全量验证 + 周期兜底补上，不假装有门禁。
+- **装好的钩子不等于生效。** 实测到的四种静默放行：路径写错、可执行位没设、在 worktree 里钩子目录不生效、CI 配了但没设成必需检查。所以验证只有一个办法——故意让它失败一次（`TESTING.md`「进入共享主干前的验证」）。
 - **通过 SSH 起的 dsh 会话里有两个实测坑。** macOS 上 `/tmp` 是指向 `/private/tmp` 的符号链接，`--add-dir` 给 `/tmp/...` 会被沙箱拒（要求物理路径），要用 `/private/tmp/...`。Windows 上从 SSH 用 `workspace-write` 起 dsh 时，pwsh 子进程起不来（`0xC0000142`）、经 junction 指向的技能目录也读不了；换 `--permission-mode danger-full-access` 正常。契约只管「状态目录可写」，选哪种模式是宿主侧的事。
 - **Windows PowerShell 5.1 重定向 native 命令的 stderr 会抛 `NativeCommandError` 并可能丢掉输出文件**（全量跑完才发现 `stdout.txt/meta.json` 没写出来）。采集 stdout/stderr 用 `cmd /c "<命令> > out.txt 2>&1"` 或 `Start-Process -RedirectStandardOutput/-RedirectStandardError`；PowerShell 7 无此坑。
+
+- **仓库级状态的落点是 `<git-common-dir>/pipeline/`**（`git rev-parse --git-common-dir`）。macOS 上 `/tmp` 与 `/private/tmp` 是符号链接关系，路径要 `realpath` 后再比；同一仓库的不同 clone 的公共 git 目录不同，天然隔离。agent 沙箱只允许写工作树时，子代理不要写仓库级状态（回执、队列由主代理写），报回由主代理处理；不要退回用户根目录。
+- **后台全量 / 隔离工作树**：宿主支持后台任务或独立 worktree 时，周期全量应固定提交、用独立 worktree 与隔离的测试资源实例；Windows 上从 SSH 起的 dsh 会话需 `danger-full-access` 或等价权限才能起子进程（见上）。宿主不支持后台时同步跑。同一分支同时只允许一个全量在跑，锁文件在 `pipeline/receipt.lock`。
+- **仓库里没有 CI**：个人项目和不少公司项目没有 CI；摸底识别不到可靠远端门禁时，按「本地全量 + 回执」路径工作，不要把「必须有 CI」当成前提。
 
 这一节只增补新的平台事实，不加判据；要改判据，去改上面指的那几处。

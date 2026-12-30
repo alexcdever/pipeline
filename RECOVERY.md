@@ -236,3 +236,13 @@ git -C .worktrees/<id> rev-parse --show-toplevel               # 等于这棵树
 
 - 判成已并入的 → 按「补验分支」办
 - 没并进去的 → 照「登记在、目录不在」的重挂与核对重写走（本格没有目录，`repair` 用不上）
+
+
+## 验证回执、周期全量与后台任务（v2.0）
+
+- **回执丢失或损坏**：`<git-common-dir>/pipeline/test-receipt.json` 不存在或不是合法 JSON → 按「没有回执」处理（`tools/test_receipt.js verify` 退出 1），需要时重跑 `run`；不手工补写回执。
+- **`receipt.lock` 残留**：锁文件超过 2 小时视为陈旧，`run` 会自行清掉；未到 2 小时且确认没有全量在跑时，由主代理核对进程后删除再跑；不绕过锁并发写。
+- **运行中被中断**：`run` 开跑就作废旧回执；中断后没有新回执，按「没有回执」处理。失败状态若已写入 `main-full.json` 的 `lastFailure`，`status` 会报 `paused: true`，必须先让最新主线全量通过（`run` 成功）才解除。
+- **后台全量进程失踪**：到 `main-full.json` 看 `lastFull.commit` / `lastFailure` 与日志路径；结论不明就按失败处理（暂停合并），重跑一次全量而不是沿用旧回执。
+- **周期状态坏掉**：`main-full.json` 不可解析 → `status` 按「首次即到期」处理（退出 0），在 main 重跑一次全量重建状态。
+- **旧 v1 用户目录数据**：仍在旧位置（平台数据目录的 `projects/<桶>/`）——用 `tools/migrate.js` 显式迁移（`--repo-root <主树> [--from <旧数据根>] [--apply]`），只复制确认归属的 `runs/ reports/ issues/ baseline.json`，不覆盖已有文件、不删旧数据；回执与缓存不迁移。未迁移不影响 v2 正常运行。

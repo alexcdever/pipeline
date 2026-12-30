@@ -6,25 +6,36 @@
 
 ## 数据落在哪
 
-技能自己产生的数据分两处，寿命不同：
-
-- **任务寿命内的**（本次扫描结果、待审报告草稿）：进 `<worktree>/.pipeline/`，跟 worktree 一起清场。
-- **跨任务的**（逐任务记录、滚动基线）：进用户级数据目录——`%LOCALAPPDATA%\pipeline\`（Windows）、`~/Library/Application Support/pipeline/`（macOS）、`$XDG_STATE_HOME/pipeline/` 或 `~/.local/state/pipeline/`（Linux）。按主工作树的真实路径的哈希分桶（`tools/paths.js`）：同一个仓库的所有 worktree 共用一个桶，在 worktree 里写的数据主工作树读得到，不同仓库的桶互不影响。**落点解析只走 `tools/paths.js`**——它是唯一知道「放哪」的地方，别处不自己拼路径。
-
-**项目目录零改动**：不建目录、不改 `.gitignore`、不进提交——理由与「临时文件」一节相同：放进别人的仓库就可能被 `git add -A` 捡走。
-
-记录结构（按桶）：
+v2.0 起，pipeline 的运行状态以**本地 Git 仓库**为隔离单位，全部落在公共 git 目录：
 
 ```
-projects/<桶>/
-  runs/<时间>-<id>.json    一个任务一个文件，不追加（并行写入会写坏共享文件）
-  reports/<时间>.md        待人类开发者审阅的草稿
-  issues/<时间>-<n>.md     待人类开发者确认后发的 issue 草稿
-  issues.json              已生成草稿的指纹记账（跨报告去重靠它）
-  baseline.json            由 runs/ 滚动算出的中位数
+<git-common-dir>/pipeline/          （git rev-parse --git-common-dir）
+  queue.md                            任务队列
+  test-receipt.json                   全量验证回执（tools/test_receipt.js run 写）
+  main-full.json                      周期全量状态（上次全量 / 失败）
+  runs/<时间>-<id>.json               一个任务一个文件，不追加
+  reports/<时间>.md                   待人类开发者审阅的草稿
+  issues/<时间>-<n>.md                待人类开发者确认后发的 issue 草稿
+  issues.json                         已生成草稿的指纹记账
+  baseline.json                       由 runs/ 滚动算出的中位数
+  cache/structure-tools/              结构判据三工具缓存
 ```
 
-**`PIPELINE_DATA_ROOT` 是给测试用的**：设了它就顶替上面那个用户级数据目录，桶结构照旧（`<它>/projects/<桶>/`）。不设它，测试就会往真实数据目录里写记录，跟真实的任务记录混在一起。**正常使用不该设这个变量**——设了，数据就不在用户级目录里了，跨任务看基线时会找不到。
+- **同一个本地仓库的所有 worktree 共用一个 `pipeline/`**；不同 clone、不同仓库互相隔离；「任务间并行」互不写同一个文件（runs 一任务一文件、报告带时间戳、队列只由主代理写）。
+- **不读用户根目录、XDG、LOCALAPPDATA**。落点解析只走 `tools/paths.js`（`git rev-parse --git-common-dir`），别处不自己拼路径；不是 git 仓库或不可写时明确报错（退出 2），不回退到用户目录。
+- 任务寿命内的协作文件（`task.md`、`progress.md`、`executor.md`、`reviewer.md`）仍在 `<worktree>/.pipeline/`；原始日志与体检详细分解仍在系统临时目录；项目自身资产（章程、`test-health.jsonl`、`FLAKY.md`、测试代码）仍在版本库。四类数据的判据见 `SKILL.md`「`.pipeline/`」一节。
+- **`PIPELINE_DATA_ROOT` 只给测试与 v1→v2 迁移用**：设了它，`tools/paths.js` 改用 `<它>/projects/<按主树真实路径哈希>`（v1 布局），让旧测试夹具可复用；正常使用不设。旧用户目录数据的显式迁移见 `tools/migrate.js` 与 `MIGRATION.md`。
+- 本仓库自身的评估数据只在本机、只给本机看；跨 clone 不共享验证结果、缓存与基线。
+
+## 验证数据（v2.0）
+
+run 记录新增一个顶层字段 `verification`：`{ "mode": "full" | "impact" | "unknown" }`——从 `task.md` 非描述性记录的「- 验证方式：」行读，用于区分：`full`（全量集合）、`impact`（大套件档影响集）、`unknown`（没写）。历史记录（schema 1，没有该字段）照旧可读，按 `unknown` 对待。
+
+验证成本与质量的其它读数在任务记录与临时日志里（不进 run 记录）：
+- 全量 / 影响集 / 回落全量的次数与原因（`task.md`「验证方式」与 `executor.md` / `reviewer.md` 的命令、耗时）；
+- 验证耗时（各次的 `seconds`）；
+- 选跑漏选（周期全量或后续任务全量里发现的、影响集没选中的测试）——按逃逸缺陷处理并记进当次记录；
+- 周期全量状态（`main-full.json`：上次全量提交/时间/失败）。
 
 ## run 记录（`tools/lint.js`）
 
@@ -90,7 +101,7 @@ projects/<桶>/
 
 ## 三条基准
 
-- **规范基线**：契约里的硬断言（调查检索派子代理、worktree 隔离、`.pipeline/` 四件齐、四个地方各跑一次全量测试）。单次违反不报警，**同一规则连续 3 个任务违反**才算；两条断言在同一任务上对立（规则冲突）**无条件上报**。
+- **规范基线**：契约里的硬断言（调查检索派子代理、worktree 隔离、`.pipeline/` 四件齐、三处验证各跑一次全量测试）。单次违反不报警，**同一规则连续 3 个任务违反**才算；两条断言在同一任务上对立（规则冲突）**无条件上报**。
 - **趋势基线**：本机 `baseline.json` 的滚动中位数。指标跳变超过中位数 50% 提示——**先跑满两周攒基线再启用**，现在阈值都是猜的。
 - **目标基线**：「停下来问」一节那几个触发条件之外的，见下表。
 

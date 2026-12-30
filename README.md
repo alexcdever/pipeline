@@ -11,12 +11,12 @@
 | `SKILL.md` | 流程契约本身——**规则都在这里，也是唯一的权威** |
 | `RECOVERY.md` | 残留恢复手册：{登记, 目录, 分支} 三态表（八种组合）、并入判法、repair 与重挂、清场变体。**只在盘点发现残留时才读**，正常任务用不到 |
 | `ENVIRONMENT.md` | 环境事实：git 与 Windows/PowerShell 的实测行为（`SO_REUSEADDR` 双监听、`git -C` 静默向上解析、`info/exclude` 裸通配静默跳过等）。**它解释判据的来历，不新增规则**；正文需要理由时才查 |
-| `TESTING.md` | 测试机制层：测试章程的字段与缺省锚点、测试怎么分档（单进程/单机/跨机）、push 检查要满足的六条、怎么故意让它失败一次来验证、结构判据那三个工具怎么分发与装在哪、测试的退役与套件体检（含 `test-health.jsonl` 台账）。`SKILL.md`「全量测试」与「结构判据」两节的判据细节全在这里 |
+| `TESTING.md` | 测试机制层：测试章程、测试怎么分档（单进程/单机/跨机）、大套件档与影响集选跑、进入共享主干前的验证、全量验证回执与周期全量、怎么故意让门禁失败一次、结构判据三工具、测试的退役与套件体检（含 `test-health.jsonl` 台账）。`SKILL.md`「全量测试」与「结构判据」两节的判据细节全在这里 |
 | `PROTOCOL.md` | 执行层协议：宿主侧命令执行设施返回给 agent 的通用外壳（JSON schema、字段含义、`degraded` 标记规则）。`SKILL.md` 只要求「输出可回查、退出码不能代替验收」，包装格式在这里 |
 | `GLOSSARY.md` | 术语表 |
 | `FLAKY.md` | 不稳定测试排除清单的**模板**：用途、移出日期的含义、四列格式、判定方法、时限到期后会发生什么。第一次真的移出时才复制进项目，位置跟着测试代码走 |
 | `templates/` | 派发材料与 `task.md` 的模板：`task.md` 上段 12 字段占位符、派发材料三层各一节。复制后填空，不靠记性枚举 |
-| `tools/` | Node.js 确定性工具：`wait_check`（等待判定）、`scope_check`（范围核对集合差）、`residual_scan`（四源盘点）、`cleanup`（保序清场）、`paths`（数据落点）、`lint`（收尾检查 + run 记录）、`report`（滚动基线 + 报告草稿）、`issue`（报告命中 → issue 草稿与预填链接）、`structure_tools`（克隆结构判据三工具）、`test_receipt`（全量测试回执：write/verify）。零依赖 |
+| `tools/` | Node.js 确定性工具：`wait_check`（等待判定）、`scope_check`（范围核对集合差）、`residual_scan`（四源盘点）、`cleanup`（保序清场）、`paths`（数据落点）、`lint`（收尾检查 + run 记录）、`report`（滚动基线 + 报告草稿）、`issue`（报告命中 → issue 草稿与预填链接）、`structure_tools`（克隆结构判据三工具）、`test_receipt`（全量验证回执 run/verify/status/invalidate 与周期全量状态）、`migrate`（v1 用户目录数据迁移）。零依赖 |
 | `test/` | 回归测试，平铺一层、文件名 `*.test.js`。**现在覆盖 `tools/paths.js`、`tools/lint.js`、`tools/report.js`、`tools/issue.js`、`tools/structure_tools.js`、`tools/test_receipt.js`、`tools/cleanup.js`（只测 `collectLinks`）**——`residual_scan`、`scope_check`、`wait_check` 这三个还没有测试，改坏它们不会有东西报警。夹具与共用小工具是 `test/helpers.js`、`test/lint-fixture.js`、`test/report-fixture.js`、`test/issue-fixture.js`、`test/fixtures/`（文件名都不带 `.test`，不进 glob）。跑法见下面「本仓库自己的测试」 |
 | `MIGRATION.md` | 从前一版（带 `pipeline_tools` 的那版）迁过来的一次性清理清单。**不是契约的一部分** |
 | `EVAL.md` | 评估口径：技能自身的数据落在哪、指标叫什么、什么叫异常、什么要上报、上报的草稿长什么样。**只管口径，时机归 `SKILL.md`** |
@@ -50,11 +50,17 @@
 
 **用之前先看 `SKILL.md` 的「硬前提」。** 不满足的话，这个技能不适用——它没有降级模式，也不接受同一个上下文既实现又审查。
 
-## 全量测试是硬要求
+## 验证不是一律全量
 
-**项目里全部自动化测试跑一遍，要在四个地方各跑一次、各是绿的**：执行者回报完成前、审查者下结论前、主树复验时、含代码文件的提交被 push 到远端之前。前三个靠角色纪律（各自跑、各自的结论里写下命令与结果），**最后一个必须由项目侧自动化强制**——只在流程里要求没用，人类开发者手工 push、别的 agent push 都绕得过去。
+**测试章程是项目资产**（`AGENTS.md`「测试」一节）；**运行状态是仓库级的**（`<git-common-dir>/pipeline/`，不进 Git，不读用户目录）。
 
-**但那道检查挂在哪里、长什么样，本技能不做规定。** 契约只写「必须机器强制」；六条判据、分层（快速集合/全量集合）、push 检查怎么验证它真能拦，都收在同目录的 `TESTING.md` 里。
+- **小套件**（单次全量 ≤ 预算一半）：执行者自检、审查者复验、主树复验三处都跑全量集合 + 静态检查。
+- **大套件档**（单次全量 > 预算一半）：三处跑**影响集**（由当次 agent 对改动面自主判断，不绑定语言、不要求项目填命令；强制回落全量；审查者只扩不减）+ 静态检查；main 上每 5 次合并或 7 天做一次周期全量兜底。
+- **进入共享主干之前**按项目形态决定：无可靠 CI 且直接推主干 → 本地全量（可凭同一提交的 `test_receipt.js` 回执免重复）；有可靠远端门禁 → 远端承担；开发分支推送 → 影响集即可。已有门禁不得擅自削弱；push 永远是人类开发者的动作。
+- **双循环测试驱动**：外层验收测试（ATDD，先红、单独提交、审查者检出复现）+ 内层 TDD（局部行为红-绿-重构，可合并实现提交但保留红灯证据）；简单行为允许两层重合。
+- **主代理不重做完整审查**：机械项交给 `tools/lint.js`，语义核对证据是否支撑原标准，按风险抽查（可派一次性子代理）；主树复验按合并前后差异重算验证范围，已充分验收且条件未变的项不重复走入口。
+
+细节、判据与工具用法都在 `TESTING.md` 与 `SKILL.md`「全量测试」一节。
 
 ## 收尾检查：`tools/lint.js`
 
@@ -64,7 +70,7 @@
 node tools/lint.js --repo-root <worktree 路径> [--base <主分支>] [--id <任务名>] [--set <键>=<值>]
 ```
 
-查什么、`--set` 的边界、run 记录的字段，都在 `EVAL.md`「run 记录」；`PIPELINE_DATA_ROOT` 的用途在 `EVAL.md`「数据落在哪」；命令参数与退出码见 `tools/README.md`。这里不重列。
+查什么、`--set` 的边界、run 记录的字段，都在 `EVAL.md`「run 记录」；数据落点在 `EVAL.md`「数据落在哪」；命令参数与退出码见 `tools/README.md`。这里不重列。
 
 ## 本仓库自己的测试
 

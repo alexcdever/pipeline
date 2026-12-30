@@ -1,73 +1,63 @@
 #!/usr/bin/env node
 // paths —— 技能自身数据的落点解析（EVAL.md「数据落在哪」）。只做确定性解析，不含判断。
+// v2.0：所有状态以本地 Git 仓库为单位，落在 <git-common-dir>/pipeline/；不同 worktree 共享，不同 clone 隔离。
+// 正常运行不读用户目录、XDG、LOCALAPPDATA。
 // 用法:
 //   node tools/paths.js --repo-root <path> [--ensure]
-//   其他 tools/*.js 里 require('./paths') 拿 dataRoot() / projectBucket() / projectDir()。
-// 输出 JSON: { dataRoot, projectDir, runsDir, reportsDir, baselineFile, bucket }
-// --ensure: 把 projectDir/runsDir/reportsDir 建出来（幂等）。
-const os = require('node:os');
+// 输出 JSON: { commonDir, projectDir, runsDir, reportsDir, issuesDir, cacheDir, baselineFile }
+// 退出码: 0 成功 / 2 用法错误、路径不存在或不是 git 仓库。
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 function arg(n, def) { const i = process.argv.indexOf('--' + n); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : def; }
 
-// 测试用：设了 PIPELINE_DATA_ROOT 就顶替下面按平台算出来的那个目录，桶结构照旧
-// （<它>/projects/<桶>/）。正常使用不该设——设了就会写到真实数据目录之外去。
-function dataRoot() {
-  const override = process.env.PIPELINE_DATA_ROOT;
-  if (override) return override;
-  if (process.platform === 'win32') {
-    const base = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-    return path.join(base, 'pipeline');
-  }
-  if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', 'pipeline');
-  }
-  const state = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
-  return path.join(state, 'pipeline');
+// 只给测试与 v1→v2 迁移脚本用：把状态放到仓库外的临时目录，沿用 v1 的 <override>/projects/<桶> 布局。
+// 正常运行不设它；不设时一律走 Git 公共目录。
+function legacyOverride() {
+  return process.env.PIPELINE_DATA_ROOT || null;
 }
 
-// 主工作树根：git 的「共同 .git 目录」的上一级。在 worktree 里跑这条命令拿到的仍是
-// 主工作树的 .git，所以同一个仓库的所有 worktree 都归到同一个根。
-// 不是 git 仓库、没装 git、输出为空时返回 null，由调用方退回传进来的路径。
-function gitCommonDirParent(repoRoot) {
-  const result = spawnSync('git', ['-C', repoRoot, 'rev-parse', '--git-common-dir'], { encoding: 'utf8' });
-  if (result.error || result.status !== 0) return null;
-  const reported = String(result.stdout).trim();
-  if (!reported) return null;
-  return path.dirname(path.resolve(repoRoot, reported));
-}
-
-// 同一个进程里同一个路径只解析一次：CLI 会对同一个根调 projectDir() 与 projectBucket()，
-// 不缓存就多起两次 git。
-const mainRootCache = new Map();
-
-function mainWorktreeRoot(repoRoot) {
+// 公共 Git 目录（绝对路径）。不是 git 仓库、没装 git、输出为空时抛错。
+function gitCommonDir(repoRoot) {
   const real = fs.realpathSync(repoRoot);
-  const cached = mainRootCache.get(real);
-  if (cached !== undefined) return cached;
-  const fromGit = gitCommonDirParent(real);
-  const root = fromGit === null ? real : fs.realpathSync(fromGit);
-  mainRootCache.set(real, root);
-  return root;
-}
-
-// 桶 = 主工作树根的真实路径的哈希：同一个仓库的所有 worktree 共用一个桶，worktree 里写的
-// 数据主工作树读得到。用 realpathSync 解符号链接：同一仓库从不同路径进来（/tmp 与
-// /private/tmp、Windows 短名与长名、junction）会算成同一桶。
-function projectBucket(repoRoot) {
-  let p = mainWorktreeRoot(repoRoot);
-  if (process.platform === 'win32') p = p.toLowerCase(); // 大小写不敏感
-  return crypto.createHash('sha256').update(p).digest('hex').slice(0, 16);
+  const result = spawnSync('git', ['-C', real, 'rev-parse', '--git-common-dir'], { encoding: 'utf8' });
+  if (result.error) throw new Error('跑不了 git：' + result.error.message);
+  if (result.status !== 0) throw new Error('不是 git 仓库：' + real);
+  const reported = String(result.stdout).trim();
+  if (!reported) throw new Error('git 没有报出公共目录：' + real);
+  return fs.realpathSync(path.resolve(real, reported));
 }
 
 function projectDir(repoRoot) {
-  return path.join(dataRoot(), 'projects', projectBucket(repoRoot));
+  const override = legacyOverride();
+  if (override) {
+    // 仅测试/迁移用：v1 的桶按主工作树根哈希算，保持旧测试夹具可复用。
+    const common = gitCommonDir(repoRoot);
+    const mainRoot = fs.realpathSync(path.dirname(common));
+    const crypto = require('node:crypto');
+    let p = mainRoot;
+    if (process.platform === 'win32') p = p.toLowerCase();
+    const bucket = crypto.createHash('sha256').update(p).digest('hex').slice(0, 16);
+    return path.join(override, 'projects', bucket);
+  }
+  return path.join(gitCommonDir(repoRoot), 'pipeline');
 }
 
-module.exports = { dataRoot, projectBucket, projectDir };
+function subdir(repoRoot, name) {
+  return path.join(projectDir(repoRoot), name);
+}
+
+module.exports = {
+  gitCommonDir,
+  projectDir,
+  runsDir: (repoRoot) => subdir(repoRoot, 'runs'),
+  reportsDir: (repoRoot) => subdir(repoRoot, 'reports'),
+  issuesDir: (repoRoot) => subdir(repoRoot, 'issues'),
+  cacheDir: (repoRoot) => subdir(repoRoot, 'cache'),
+  cacheStructureDir: (repoRoot) => path.join(subdir(repoRoot, 'cache'), 'structure-tools'),
+  baselineFile: (repoRoot) => path.join(projectDir(repoRoot), 'baseline.json'),
+};
 
 if (require.main === module) {
   const repoRoot = arg('repo-root');
@@ -83,14 +73,23 @@ if (require.main === module) {
     console.error('--repo-root 不存在或不可读: ' + repoRoot);
     process.exit(2);
   }
-  const dir = projectDir(root);
+  let dir;
+  let common;
+  try {
+    dir = projectDir(root);
+    common = gitCommonDir(root);
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
   const result = {
-    dataRoot: dataRoot(),
+    commonDir: common,
     projectDir: dir,
     runsDir: path.join(dir, 'runs'),
     reportsDir: path.join(dir, 'reports'),
+    issuesDir: path.join(dir, 'issues'),
+    cacheDir: path.join(dir, 'cache'),
     baselineFile: path.join(dir, 'baseline.json'),
-    bucket: projectBucket(root),
   };
   if (ensure) {
     fs.mkdirSync(result.runsDir, { recursive: true });
