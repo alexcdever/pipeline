@@ -153,9 +153,9 @@ node tools/test_receipt.js invalidate --repo <主树> [--reason "<原因>"]
 
 两条关系（≤ 绝对阈值、≤ 基线）与 `mutator` 为什么只比「前后一致」，都写在 `SKILL.md`「结构判据」一节，这里不重述。
 
-**安装与复用。** 首次运行 `node tools/structure_tools.js --worktree <worktree> --seed-cache`。脚本并排克隆 `unclebob/crapper`、`unclebob/dryer`、`unclebob/mutator`，在每个工具自己的 `.venv` 安装依赖，分别验证解析接口、模块来源和命令行启动。上游代码仍依赖 `download` 时才约束 `tree-sitter-language-pack<2`。`mutator` 使用同级 `crapper` 的解析代码，依赖装在自己的环境中。三项都成功才更新共享缓存。
+**安装与复用。** 首次运行 `node tools/structure_tools.js --worktree <worktree> --seed-cache`。脚本并排克隆 `unclebob/crapper`、`unclebob/dryer`、`unclebob/mutator`，在每个工具自己的 `.venv` 安装依赖，分别验证解析接口、语法包解析、模块来源和命令行启动。上游代码仍依赖 `download` 时才约束 `tree-sitter-language-pack<2`。`mutator` 使用同级 `crapper` 的解析代码，依赖装在自己的环境中。三项都成功才更新共享缓存。**首次安装要联网**：克隆 GitHub、pip 装 PyPI 依赖、首次解析时从 GitHub releases 下载语法包（`tree-sitter-language-pack` 1.x 实测每平台约 27MB）；共享缓存把 `language-pack/` 一并存下，之后离线复用不再需要网络。
 
-后续工作树优先用 `--offline` 复制缓存，或用 `--source <同机已安装工具的父目录>`。两者均复查环境且不联网，失败时可去掉这两个参数联网修复。更新上游用 `--update --seed-cache`。记录提交号、来源和实际使用的兼容约束。Windows 可用输出里的 `python` 路径执行 `-m <工具名>`。产物为 `.metrics/crap.edn`、`.metrics/dry.edn`、`.metrics/mutate/<namespace>.edn`。`mutator` 退出码 0 表示无存活，2 表示基线失败，3 表示有存活。
+后续工作树优先用 `--offline` 复制缓存，或用 `--source <同机已安装工具的父目录>`。两者均复查环境且不联网，失败时可去掉这两个参数联网修复。语法包缓存在 `<tools 目录>/language-pack`，venv 里的 `_pipeline_lp.pth` 把 `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` 指过去，所以调用工具时不用另设环境变量。更新上游用 `--update --seed-cache`。记录提交号、来源和实际使用的兼容约束。Windows 可用输出里的 `python` 路径执行 `-m <工具名>`。产物为 `.metrics/crap.edn`、`.metrics/dry.edn`、`.metrics/mutate/<namespace>.edn`。`mutator` 退出码 0 表示无存活，2 表示基线失败，3 表示有存活。
 
 **装在哪：`<worktree>/.pipeline/tools/`，三个仓库并排克隆。** 落点与理由见 `SKILL.md`「结构判据」一节；这里只记操作事实：
 

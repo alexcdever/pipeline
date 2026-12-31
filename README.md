@@ -48,6 +48,8 @@
 
 把整个目录放进宿主的技能目录——`SKILL.md` 会引用同目录的 `GLOSSARY.md`、`RECOVERY.md`、`ENVIRONMENT.md`、`TESTING.md`、`PROTOCOL.md`、`FLAKY.md` 与 `MIGRATION.md`，单读它一份会让那几处引用悬空。`RECOVERY.md` 只在盘点发现残留时才需要读，`ENVIRONMENT.md` 只在要弄清「为什么判据长这样」时才需要读，但文件都得在场。
 
+**流程本体不联网**；只有结构判据三工具要联网（克隆 GitHub、pip 装依赖、首次解析下载语法包），装好后随共享缓存可离线复用。
+
 **用之前先看 `SKILL.md` 的「硬前提」。** 不满足的话，这个技能不适用——它没有降级模式，也不接受同一个上下文既实现又审查。
 
 ## 验证不是一律全量

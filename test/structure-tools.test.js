@@ -34,7 +34,7 @@ function makeTool(dir, name, broken = false) {
   fs.writeFileSync(path.join(site, 'source.pth'), src + '\n');
   fs.writeFileSync(path.join(src, name + '.py'), 'import sys\nif sys.argv[0] != \'-c\': assert sys.argv[1:] == [\"--help\"]\n');
   fs.writeFileSync(path.join(site, 'tree_sitter_language_pack.py'),
-    'def get_parser(): return None\n' + (broken ? '' : 'def download(*args, **kw): pass\n'));
+    'def get_parser(*args, **kw): return None\n' + (broken ? '' : 'def download(*args, **kw): pass\n'));
   if (name !== 'mutator') {
     const helper = path.join(src, name, name === 'crapper' ? 'languages' : '');
     fs.mkdirSync(helper, {recursive: true});
@@ -154,4 +154,48 @@ test('structure_tools：只有依赖旧接口的上游版本才约束，mutator 
       assert.equal(needsDownload(path.join(base, 'crapper'), 'crapper'), false);
     }
   } finally { fs.rmSync(base, {recursive: true, force: true}); }
+});
+
+test('structure_tools：语法包缓存随共享缓存走，venv 启动钩子指向它', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'st-lp-'));
+  try {
+    const wt = path.join(base, 'wt');
+    const toolsDir = path.join(wt, '.pipeline', 'tools');
+    for (const n of NAMES) makeTool(path.join(toolsDir, n), n);
+    fs.mkdirSync(path.join(toolsDir, 'language-pack', 'v1'), { recursive: true });
+    fs.writeFileSync(path.join(toolsDir, 'language-pack', 'v1', 'x'), '1');
+    const cache = path.join(base, 'cache');
+    const r = run(['--worktree', wt, '--seed-cache'], { PIPELINE_STRUCTURE_CACHE: cache });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.ok(fs.existsSync(path.join(cache, 'language-pack', 'v1', 'x')), '语法包缓存应随 seed 进共享缓存');
+    const next = path.join(base, 'next');
+    fs.mkdirSync(next);
+    const reused = run(['--worktree', next, '--offline'], { PIPELINE_STRUCTURE_CACHE: cache });
+    assert.equal(reused.status, 0, reused.stdout + reused.stderr);
+    const lp = path.join(next, '.pipeline', 'tools', 'language-pack');
+    assert.ok(fs.existsSync(path.join(lp, 'v1', 'x')), '离线复制应带上语法包缓存');
+    const py = path.join(next, '.pipeline', 'tools', 'crapper', '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+    const envOut = sh(py, ['-I', '-c', 'import os; print(os.environ.get("TREE_SITTER_LANGUAGE_PACK_CACHE_DIR", ""))'], next);
+    assert.equal(fs.realpathSync(envOut), fs.realpathSync(lp));
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('rewriteVenv：源目录经符号链接（macOS /var）出现时也改写，不叠前缀', () => {
+  const { rewriteVenv } = require(script);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'st-rw-'));
+  try {
+    const real = path.join(base, 'real');
+    const link = path.join(base, 'link');
+    fs.mkdirSync(path.join(real, 'tool'), { recursive: true });
+    fs.symlinkSync(real, link, 'dir');
+    const from = path.join(link, 'tool');
+    const dst = path.join(base, 'dst', 'tool');
+    const sp = path.join(dst, '.venv', 'lib', 'python3.11', 'site-packages');
+    fs.mkdirSync(sp, { recursive: true });
+    fs.mkdirSync(path.join(dst, '.venv', 'bin'), { recursive: true });
+    const pth = path.join(sp, '__editable__.x.pth');
+    fs.writeFileSync(pth, path.join(fs.realpathSync(from), 'src') + '\n');
+    rewriteVenv(dst, from);
+    assert.equal(fs.readFileSync(pth, 'utf8'), path.join(fs.realpathSync(dst), 'src') + '\n');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
