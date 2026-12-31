@@ -22,6 +22,26 @@ function makeGitRepo(dir) {
   sh('git', ['add', 'README.md'], dir);
   sh('git', ['commit', '-q', '-m', 'init'], dir);
 }
+// 真实隔离解释器和最小 Python 包，测试不下载上游依赖。
+function makeTool(dir, name, broken = false) {
+  makeGitRepo(dir);
+  const win = process.platform === 'win32';
+  sh(win ? 'python' : 'python3', ['-m', 'venv', '--without-pip', '.venv'], dir);
+  const py = path.join(dir, '.venv', win ? 'Scripts/python.exe' : 'bin/python');
+  const site = sh(py, ['-I', '-c', 'import sysconfig; print(sysconfig.get_path("purelib"))'], dir);
+  const src = path.join(dir, 'src');
+  fs.mkdirSync(src);
+  fs.writeFileSync(path.join(site, 'source.pth'), src + '\n');
+  fs.writeFileSync(path.join(src, name + '.py'), 'import sys\nif sys.argv[0] != \'-c\': assert sys.argv[1:] == [\"--help\"]\n');
+  fs.writeFileSync(path.join(site, 'tree_sitter_language_pack.py'),
+    'def get_parser(): return None\n' + (broken ? '' : 'def download(*args, **kw): pass\n'));
+  if (name !== 'mutator') {
+    const helper = path.join(src, name, name === 'crapper' ? 'languages' : '');
+    fs.mkdirSync(helper, {recursive: true});
+    fs.writeFileSync(path.join(helper, 'treesitter.py'), 'from tree_sitter_language_pack import download, get_parser\n');
+  }
+  sh(py, ['-I', '-m', name, '--help'], dir);
+}
 function run(args, env) {
   return spawnSync(process.execPath, [script, ...args], {
     encoding: 'utf8',
@@ -51,7 +71,7 @@ test('structure_tools --offline 从共享缓存复制，不联网', () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'st-cache-'));
   try {
     const cache = path.join(base, 'cache');
-    for (const n of NAMES) makeGitRepo(path.join(cache, n));
+    for (const n of NAMES) makeTool(path.join(cache, n), n);
     const wt = path.join(base, 'wt');
     fs.mkdirSync(wt);
     const r = run(['--worktree', wt, '--offline'], { PIPELINE_STRUCTURE_CACHE: cache });
@@ -86,12 +106,52 @@ test('structure_tools --seed-cache 把已装好的三个仓库存进共享缓存
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'st-seed-'));
   try {
     const wt = path.join(base, 'wt');
-    for (const n of NAMES) makeGitRepo(path.join(wt, '.pipeline', 'tools', n));
+    for (const n of NAMES) makeTool(path.join(wt, '.pipeline', 'tools', n), n);
     const cache = path.join(base, 'cache');
     const r = run(['--worktree', wt, '--seed-cache'], { PIPELINE_STRUCTURE_CACHE: cache });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     for (const n of NAMES) assert.ok(fs.existsSync(path.join(cache, n, '.git')), n + ' should be seeded');
+    fs.rmSync(wt, {recursive: true, force: true});
+    const next = path.join(base, 'next');
+    fs.mkdirSync(next);
+    const reused = run(['--worktree', next, '--offline'], { PIPELINE_STRUCTURE_CACHE: cache });
+    assert.equal(reused.status, 0, reused.stdout);
+    for (const t of JSON.parse(reused.stdout).tools) assert.ok(t.reusedFrom === path.join(cache, t.name) && t.prepared);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('structure_tools：只检查帮助不足以发现延迟导入失败，离线不安装且不能覆盖旧缓存', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'st-api-'));
+  try {
+    const wt = path.join(base, 'wt');
+    const cache = path.join(base, 'cache');
+    fs.mkdirSync(cache);
+    for (const n of NAMES) {
+      const repo = path.join(wt, '.pipeline', 'tools', n);
+      makeTool(repo, n, true);
+    }
+    const r = run(['--worktree', wt, '--offline', '--seed-cache'], {PIPELINE_STRUCTURE_CACHE: cache});
+    assert.equal(r.status, 1, r.stdout);
+    assert.equal(JSON.parse(r.stdout).errors.length, 3);
+    for (const e of JSON.parse(r.stdout).errors) assert.match(e.error, /download/);
+    assert.deepEqual(fs.readdirSync(cache), []);
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+test('structure_tools：只有依赖旧接口的上游版本才约束，mutator 跟随同级 crapper', () => {
+  const { needsDownload } = require(script);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'st-version-'));
+  try {
+    const helper = path.join(base, 'crapper/src/crapper/languages/treesitter.py');
+    fs.mkdirSync(path.dirname(helper), {recursive: true});
+    for (const imports of ['download, get_parser', 'get_parser']) {
+      fs.writeFileSync(helper, 'from tree_sitter_language_pack import ' + imports);
+      for (const n of ['crapper', 'mutator']) assert.equal(needsDownload(path.join(base, n), n), imports.includes('download'));
+      fs.writeFileSync(helper, 'from tree_sitter_language_pack import (\\n    get_parser,\\n    download,\\n)\\n');
+      assert.equal(needsDownload(path.join(base, 'crapper'), 'crapper'), true);
+      fs.writeFileSync(helper, 'from tree_sitter_language_pack import (\\n    get_parser,\\n)\\n');
+      assert.equal(needsDownload(path.join(base, 'crapper'), 'crapper'), false);
+    }
+  } finally { fs.rmSync(base, {recursive: true, force: true}); }
 });

@@ -246,3 +246,85 @@ test('verify：runs 必须覆盖每条静态命令；缺省 ref 要求当前分�
     assert.equal(run(['verify', '--repo', repo, '--ref', 'main'], repo).status, 0);
   } finally { shrug(repo); }
 });
+test('章程的多条静态检查逐条执行、核对顺序，缺一项不签发', () => {
+  const second = process.execPath + ' --version';
+  const repo = makeRepoWith(OK, OK + '`、`' + second);
+  try {
+    const args = ['run', '--repo', repo, '--command', OK, '--static', OK];
+    assert.equal(run(args, repo).status, 2);
+    const result = run([...args, '--static', second], repo);
+    assert.equal(result.status, 0, result.stderr);
+    const rf = path.join(stateOf(repo), 'test-receipt.json');
+    const receipt = JSON.parse(fs.readFileSync(rf, 'utf8'));
+    assert.deepEqual(receipt.runs.map((x) => x.command), [OK, OK, second]);
+    assert.equal(run(['verify', '--repo', repo], repo).status, 0);
+    receipt.runs.pop();
+    fs.writeFileSync(rf, JSON.stringify(receipt));
+    assert.equal(run(['verify', '--repo', repo], repo).status, 1);
+  } finally { shrug(repo); }
+});
+test('全量集合保留全部子命令，章程中标注的运行目录不当作命令', () => {
+  const other = process.execPath + ' --version';
+  const repo = makeRepoWith(OK, null);
+  try {
+    fs.writeFileSync(path.join(repo, 'AGENTS.md'), '## 测试\n- 全量集合：`' + OK + '`、`' + other + '`（从 `.` 跑）\n- 静态检查：无静态检查\n');
+    sh('git', ['commit', '-qam', 'multi'], repo);
+    const args = ['run', '--repo', repo, '--command'];
+    assert.equal(run([...args, OK], repo).status, 2);
+    assert.equal(run([...args, OK + ' && ' + other], repo).status, 0);
+  } finally { shrug(repo); }
+});
+
+test('回执：相同命令在根目录通过、子目录失败，目录声明不能被丢弃', () => {
+  const cmd = 'node check.js';
+  const repo = makeRepo();
+  try {
+    fs.mkdirSync(path.join(repo, 'frontend'));
+    fs.writeFileSync(path.join(repo, 'check.js'), 'process.exit(0)');
+    fs.writeFileSync(path.join(repo, 'frontend/check.js'), 'process.exit(1)');
+    fs.writeFileSync(path.join(repo, 'AGENTS.md'), '## 测试\n- 全量集合：`node check.js`（从 `frontend` 跑）\n- 静态检查：无静态检查\n');
+    sh('git', ['add', '.'], repo);
+    sh('git', ['commit', '-qm', 'different results'], repo);
+    assert.equal(spawnSync(process.execPath, ['check.js'], {cwd: repo}).status, 0);
+    assert.equal(spawnSync(process.execPath, ['check.js'], {cwd: path.join(repo, 'frontend')}).status, 1);
+    assert.equal(run(['run', '--repo', repo, '--command', cmd], repo).status, 1);
+    assert.equal(fs.existsSync(path.join(stateOf(repo), 'test-receipt.json')), false);
+    fs.writeFileSync(path.join(repo, 'check.js'), 'process.exit(1)');
+    fs.writeFileSync(path.join(repo, 'frontend/check.js'), 'process.exit(0)');
+    sh('git', ['commit', '-qam', 'swap result'], repo);
+    assert.equal(run(['run', '--repo', repo, '--command', cmd], repo).status, 0);
+    const rf = path.join(stateOf(repo), 'test-receipt.json');
+    const rec = JSON.parse(fs.readFileSync(rf, 'utf8'));
+    assert.equal(rec.commands.cwd, 'frontend');
+    assert.equal(run(['verify', '--repo', repo], repo).status, 0);
+    fs.writeFileSync(rf, JSON.stringify({...rec, commands: {...rec.commands, cwd: '.'}}));
+    assert.equal(run(['verify', '--repo', repo], repo).status, 1);
+  } finally { shrug(repo); }
+});
+
+test('回执：静态检查漏填与明确写无静态检查不同', () => {
+  const repo = makeRepo();
+  try {
+    fs.writeFileSync(path.join(repo, 'AGENTS.md'), '## 测试\n- 全量集合：`' + OK + '`\n');
+    sh('git', ['add', 'AGENTS.md'], repo);
+    sh('git', ['commit', '-qm', 'incomplete'], repo);
+    assert.equal(run(['run', '--repo', repo, '--command', OK], repo).status, 2);
+    fs.writeFileSync(path.join(repo, 'AGENTS.md'), '## 测试\n- 全量集合：`' + OK + '`\n- 静态检查：无静态检查\n- 静态检查：`' + OK + '`\n');
+    sh('git', ['commit', '-qam', 'mixed'], repo);
+    assert.equal(run(['run', '--repo', repo, '--command', OK], repo).status, 2);
+  } finally { shrug(repo); }
+});
+
+test('回执：拒绝重复、乱序、超时和信号中止的记录', () => {
+  const repo = makeRepoWith(OK, OK);
+  try {
+    assert.equal(run(['run','--repo',repo,'--command',OK,'--static',OK], repo).status, 0);
+    const file = path.join(stateOf(repo), 'test-receipt.json');
+    const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const [a,b] = rec.runs;
+    for (const runs of [[a,b,b], [b,a], [a,{...b,timedOut:true}], [{...a,signal:'SIGTERM'},b]]) {
+      fs.writeFileSync(file, JSON.stringify({...rec,runs}));
+      assert.equal(run(['verify','--repo',repo], repo).status, 1);
+    }
+  } finally { shrug(repo); }
+});

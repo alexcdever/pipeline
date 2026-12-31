@@ -127,66 +127,102 @@ function fullTestCommandOf(taskText) {
   return tick ? tick[1] : null;
 }
 
-// 验证方式：task.md 非描述性记录里的「- 验证方式：」行。含「影响集」记为 impact，含「全量」记为 full，否则 null。
+// 验证方式公开放弃选跑的声明是「回落全量」，否则必然全量。
+// 任务记录和测试章程共用的命令行格式：- 标签：`命令`
+function parseDeclaredCommands(taskText) {
+  const s = taskText || '';
+  const modeMatches = [...s.matchAll(/^[ \t]*-[ \t]*验证方式(?:（[^）\n]+）)?[：:][ \t]*(.*)$/gm)];
+  let mode = 'full';
+  if (modeMatches.length) {
+    const t = modeMatches.at(-1)[1].trim();
+    if (/^影响集(?:$|[；;，,（(\s])/.test(t)) {
+      let rest = t;
+      let fallback = false;
+      rest = rest.replace(/是否回落全量\s*(?:[：:（(]\s*)?(是|有|确|否|无|不|未)(?:\s*[）)])?/g, (_, v) => {
+        if (/^(?:是|有|确)$/.test(v)) fallback = true;
+        return '';
+      });
+      rest = rest.replace(/是否回落全量/g, '');
+      rest = rest.replace(/回落全量\s*(?:[：:（(]\s*)?(是|有|确|否|无|不|未)(?:\s*[）)])?/g, (_, v) => {
+        if (/^(?:是|有|确)$/.test(v)) fallback = true;
+        return '';
+      });
+      rest = rest.replace(/(?:未计划|没有打算|不打算|不准备|不计划|不需要|不需|无需|无须|不用|没有|未|不|没)\s*(?:再|去|要)?\s*回落全量/g, '');
+      mode = fallback || rest.includes('回落全量') ? 'full' : 'impact';
+    } else if (/^全量/.test(t)) mode = 'full';
+    else return { full: null, statics: [], mode: null, error: '验证方式不清楚，必须写全量或影响集，并注明是否回落全量' };
+  }
+  const fullText = /^[ \t]*-[ \t]*全量(?:测试)?命令[：:][ \t]*(.*)$/m.exec(s)?.[1];
+  const full = fullText ? [...fullText.matchAll(/`([^`]+)`/g)].map((x) => x[1]) : [];
+  const staticLines = s.split(/\r?\n/).filter((x) => /^[ \t]*-[ \t]*静态检查命令[：:]/.test(x));
+  const statics = [];
+  let none = false;
+  if (!staticLines.length) return { full, statics, mode, error: '缺少静态检查命令声明（没有就写「无静态检查」）' };
+  for (const line of staticLines) {
+    const content = line.replace(/^[^：:]*[：:]/, '').trim();
+    if (content === '无静态检查') { none = true; continue; }
+    if (/无静态检查/.test(content)) return { full, statics, mode, error: '静态检查不能同时写命令与无静态检查' };
+    const cmds = [...line.matchAll(/`([^`]+)`/g)].map((x) => x[1]);
+    if (!cmds.length) return { full, statics, mode, error: '静态检查命令声明缺少反引号' };
+    statics.push(...cmds);
+  }
+  if (none && statics.length) return { full, statics, mode, error: '静态检查不能同时写命令与无静态检查' };
+  return { full, statics, mode, error: full.length ? null : 'task.md 里没记全量测试命令' };
+}
+
 function verificationModeOf(taskText) {
-  if (!taskText) return null;
-  const line = /^[ \t]*-[ \t]*验证方式：[ \t]*(.*)$/m.exec(taskText);
-  if (!line) return null;
-  if (/影响集/.test(line[1])) return 'impact';
-  if (/全量/.test(line[1])) return 'full';
-  return null;
+  return parseDeclaredCommands(taskText).mode;
 }
 
-// 静态检查命令：task.md 非描述性记录里的「- 静态检查命令：」行（第一对反引号；「无静态检查」不算）。
-function staticCommandOf(taskText) {
-  if (!taskText) return null;
-  const line = /^[ \t]*-[ \t]*静态检查命令[：:][ \t]*(.*)$/m.exec(taskText);
-  if (!line || /无静态检查/.test(line[1])) return null;
-  const tick = /`([^`]+)`/.exec(line[1]);
-  return tick ? tick[1] : null;
-}
-
-// 在一段文档里找一条「目标词（命令或影响集）之后最多两行内、退出码为 0」的证据；
-// 多条候选以最后一条为准：先成功后失败不算通过；「未跑」不算通过。
-function evidenceDigit(docText, target, modeIsImpact) {
-  const lines = String(docText).split(/\r?\n/);
-  let lastMatch = null; // { hasTarget, value, notRun }
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    let pos = line.indexOf(target);
-    if (pos < 0 && modeIsImpact) pos = line.indexOf('影响集');
-    if (pos < 0) continue;
-    const window = [line.slice(pos), ...lines.slice(i + 1, i + 3)].join('\n');
-    if (/未跑|没跑|没有跑|not run/i.test(window)) { lastMatch = { hasTarget: true, value: null, notRun: true }; continue; }
-    const m = /(?:退出码|exit code|exit)[ \t]*[:：]?[ \t]*(-?\d+)/i.exec(window);
-    lastMatch = { hasTarget: true, value: m ? Number(m[1]) : null, notRun: false };
+// 一行一条执行记录，按出现顺序保留重复和超时。
+function verificationResults(text) {
+  const records = [];
+  const impact = new Set();
+  for (const line of String(text).split(/\r?\n/)) {
+    const entry = /^\s*(?:(?:[-*]|\d+\.)\s+)?(?:(影响集|静态检查|全量(?:测试)?)(?:（[^）]*）)?[：:]?\s*)?`([^`]+)`\s*(?:→|[，,:：])?\s*(.*)$/.exec(line);
+    if (!entry) continue;
+    const [, rawType, command, tail] = entry;
+    const type = rawType || null;
+    if (type === '影响集') impact.add(command);
+    const exit = /^(?:退出码|退出|exit(?:\s+code)?)\s*[:：=]?\s*(-?\d+)(?=$|[\s,，。;；:：]|[（(])/i.exec(tail);
+    const blocked = /^(?:未跑|未执行|没跑|没有跑|超时|失败|timed?\s*out|not run|failed)(?=$|[\s,，。;；:：（(])/i.test(tail);
+    if (!exit && !blocked) continue;
+    records.push({ type, command, exit: blocked ? null : Number(exit[1]) });
   }
-  return lastMatch;
+  return { records, impact: [...impact] };
 }
 
-// 第 3、4 项：文档里要有验证命令原文或影响集（大套件档）之后、最后的退出码是 0；
-// 若 task.md 声明了静态检查命令，还要求文档里有「静态检查」且退出码 0。
 function checkRecordedFullTest(id, docName, docText, command, taskText) {
-  if (taskText === null) return { id, ok: false, detail: '读不到 .pipeline/task.md' };
-  if (command === null) return { id, ok: false, detail: 'task.md 里没记全量测试命令' };
-  if (docText === null) return { id, ok: false, detail: '没有 .pipeline/' + docName };
-  const mode = verificationModeOf(taskText);
-  const full = evidenceDigit(docText, command, mode === 'impact');
+  const fail = (detail) => ({ id, ok: false, detail });
+  if (taskText === null) return fail('读不到 .pipeline/task.md');
+  if (!command) return fail('task.md 里没记全量测试命令');
+  if (docText === null) return fail('没有 .pipeline/' + docName);
+  const spec = parseDeclaredCommands(taskText);
+  if (spec.error) return fail(spec.error);
+  const { records, impact } = verificationResults(docText);
   const lacking = [];
-  if (!full || !full.hasTarget) lacking.push('没记全量测试命令「' + command + '」' + (mode === 'impact' ? '或影响集' : ''));
-  else if (full.notRun) lacking.push('写了未跑');
-  else if (full.value === null) lacking.push('没记退出码 0（验证命令后要写「退出码 0」）');
-  else if (full.value !== 0) lacking.push('验证记录的退出码不是 0（退出码 ' + full.value + '）');
-  const staticCmd = staticCommandOf(taskText);
-  if (staticCmd) {
-    const st = evidenceDigit(docText, staticCmd, false) || evidenceDigit(docText, '静态检查', false);
-    if (!st || !st.hasTarget) lacking.push('没记静态检查结果（要写「静态检查」或命令原文 + 退出码 0）');
-    else if (st.notRun) lacking.push('静态检查写了未跑');
-    else if (st.value === null) lacking.push('静态检查没记退出码 0');
-    else if (st.value !== 0) lacking.push('静态检查退出码不是 0（退出码 ' + st.value + '）');
+  function check(cmd, label) {
+    const own = records.filter((x) => x.command === cmd);
+    if (!own.length) {
+      lacking.push((label === '全量测试' && !docText.includes('`' + cmd + '`')) ? '没记全量测试命令「' + cmd + '」' : label + '没记退出码，需单列 `' + cmd + '` 退出码 0');
+    } else {
+      const last = own.at(-1);
+      if (last.exit === null) lacking.push(label + '未跑、失败或超时：' + cmd);
+      else if (last.exit !== 0) lacking.push(label + '退出码不是 0：' + cmd);
+    }
   }
-  if (!lacking.length) return { id, ok: true, detail: docName + ' 记了验证命令与退出码 0' };
-  return { id, ok: false, detail: docName + ' ' + lacking.join('、') };
+  if (spec.mode === 'impact') {
+    for (const cmd of impact) check(cmd, '影响集');
+    if (!impact.length) check(command, '全量测试');
+    if (!impact.length && !lacking.length && !records.some((x) => x.command === command)) {
+      // 允许在回落声明缺失时保守地接受显式全量记录，不接受没有命令的「影响集未跑」。
+      lacking.push('影响集验证没记命令与退出码 0');
+    }
+    if (!impact.length && !lacking.length && records.some((x) => x.command === command)) check(command, '全量测试');
+  } else check(command, '全量测试');
+  for (const cmd of spec.statics) check(cmd, '静态检查');
+  if (lacking.length) return fail(docName + ' ' + lacking.join('、'));
+  return { id, ok: true, detail: docName + ' 记了验证命令与退出码 0' };
 }
 
 // SKILL.md 相对脚本自己找，不相对 --repo-root：lint 用在别人的项目上时，那边没有 SKILL.md。

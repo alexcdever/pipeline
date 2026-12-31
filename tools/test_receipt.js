@@ -10,7 +10,7 @@
 // 退出码: run 0 成功写回执 / 1 失败（不写）；verify 0 通过 / 1 不通过；status 0 该跑全量 / 1 还没到期；用法错误 2。
 const { spawnSync } = require('node:child_process');
 const { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, statSync, unlinkSync, openSync, closeSync, writeSync } = require('node:fs');
-const { join, resolve, isAbsolute } = require('node:path');
+const { join, resolve, relative, isAbsolute } = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const paths = require('./paths');
@@ -107,21 +107,41 @@ function isMainRef(ref) { return ref === 'refs/heads/main' || ref === 'refs/head
 
 function charterOf(repo) {
   let text;
-  try { text = readFileSync(join(repo, 'AGENTS.md'), 'utf8'); } catch { return null; }
+  try { text = readFileSync(join(repo, 'AGENTS.md'), 'utf8'); } catch { return { error: '找不到 AGENTS.md 的测试章程' }; }
   const m = /^##[ \t]*测试[ \t]*$/m.exec(text);
-  if (!m) return null;
+  if (!m) return { error: '找不到测试章程（AGENTS.md「测试」节）' };
   const rest = text.slice(m.index + m[0].length);
   const next = /^##[ \t]/m.exec(rest);
   const sec = next ? rest.slice(0, next.index) : rest;
-  const fullLine = /^[ \t]*-[ \t]*全量集合[：:][ \t]*(.*)$/m.exec(sec);
-  const statLine = /^[ \t]*-[ \t]*静态检查[：:][ \t]*(.*)$/m.exec(sec);
-  const tickAll = (line) => {
-    if (!line) return null;
-    if (/无静态检查/.test(line[1])) return null;
-    const ticks = [...line[1].matchAll(/`([^`]+)`/g)].map((x) => x[1]);
-    return ticks.length ? ticks.join(' && ') : null;
-  };
-  return { full: tickAll(fullLine), static: tickAll(statLine) };
+  const fullLine = /^[ \t]*-[ \t]*全量集合[：:][ \t]*(.*)$/m.exec(sec)?.[1];
+  const statLines = [...sec.matchAll(/^[ \t]*-[ \t]*静态检查[：:][ \t]*(.*)$/gm)].map((x) => x[1].trim());
+  if (!statLines.length) return { error: '章程缺少静态检查字段（没有就写「无静态检查」）' };
+  const statics = [];
+  for (const line of statLines) {
+    if (line === '无静态检查') continue;
+    const commands = [...line.matchAll(/`([^`]+)`/g)].map((x) => x[1]);
+    if (!commands.length) return { error: '静态检查字段的命令缺少反引号' };
+    statics.push(...commands);
+  }
+  if ((statLines.includes('无静态检查') && statics.length) || statics.includes('无静态检查')) return { error: '静态检查不能同时写命令与无静态检查' };
+  if (!fullLine) return { error: '章程缺少全量集合命令' };
+  const dirHit = /（从[ \t]*`?([^`）]+?)`?[ \t]*(?:跑|运行)/.exec(fullLine);
+  let dir = (dirHit ? dirHit[1] : '.').trim();
+  if (/^(?:仓库根|仓库根目录|根目录)$/.test(dir)) dir = '.';
+  if (/^(?:[\\/]|[A-Za-z]:)/.test(dir)) return { error: '全量集合运行目录必须是仓库内的相对路径' };
+  const absRepo = resolve(repo);
+  const absDir = resolve(absRepo, dir);
+  const rel = relative(absRepo, absDir);
+  if (rel.startsWith('..') || isAbsolute(rel)) return { error: '全量集合运行目录越出仓库' };
+  dir = rel || '.';
+  const commandsText = fullLine.split('（从')[0];
+  const full = [...commandsText.matchAll(/`([^`]+)`/g)].map((x) => x[1]);
+  if (!full.length) return { error: '章程全量集合缺少反引号命令' };
+  return { full: full.join(' && '), statics, dir };
+}
+
+function matchesStatics(actual, expected) {
+  return actual.length === expected.length && actual.every((cmd, i) => cmd === expected[i]);
 }
 
 function cmdRun(repo, stateDir) {
@@ -134,17 +154,17 @@ function cmdRun(repo, stateDir) {
   const lock = join(stateDir, 'receipt.lock');
   // 回执必须绑定项目测试章程的全量命令与静态检查命令：局部测试、子集命令不能签发全量回执。
   const charter = charterOf(repo);
-  if (!charter || !charter.full) {
-    console.error('找不到测试章程（AGENTS.md「测试」节）的全量集合命令，不能签发全量回执');
+  if (!charter || charter.error || !charter.full) {
+    console.error((charter && charter.error) || '找不到测试章程（AGENTS.md「测试」节）的全量集合命令，不能签发全量回执');
     process.exit(2);
   }
   if (command !== charter.full) {
     console.error('--command 与章程全量集合命令不一致；回执只认章程全量命令：' + charter.full);
     process.exit(2);
   }
-  if (charter.static) {
-    if (statics.length !== 1 || statics[0] !== charter.static) {
-      console.error('--static 必须且只能传章程静态检查命令原文：' + charter.static);
+  if (charter.statics.length) {
+    if (!matchesStatics(statics, charter.statics)) {
+      console.error('--static 按顺序逐条传章程静态检查命令原文：' + charter.statics.join('、'));
       process.exit(2);
     }
   } else if (statics.length) {
@@ -180,7 +200,7 @@ function cmdRun(repo, stateDir) {
     const runs = [];
     let logText = '';
     const runOne = (label, cmd) => {
-      const r = spawnSync(cmd, { cwd: repo, shell: true, encoding: 'utf8', timeout: timeoutSec > 0 ? timeoutSec * 1000 : undefined, maxBuffer: 64 * 1024 * 1024 });
+      const r = spawnSync(cmd, { cwd: join(repo, charter.dir), shell: true, encoding: 'utf8', timeout: timeoutSec > 0 ? timeoutSec * 1000 : undefined, maxBuffer: 64 * 1024 * 1024 });
       const out = (r.stdout || '') + (r.stderr || '');
       logText += '===== ' + label + ': ' + cmd + ' =====\n' + out + '\n[exit ' + (r.status === null ? 'null' : r.status) + ']\n';
       runs.push({ label, command: cmd, exit: r.status, signal: r.signal || null, timedOut: !!(r.error && r.error.code === 'ETIMEDOUT') });
@@ -209,7 +229,7 @@ function cmdRun(repo, stateDir) {
         repo: stateDir, ref, branch: ref.replace(/^refs\/heads\//, ''),
         commit, tree, host: env.host, platform: env.platform, arch: env.arch, node: env.node,
         lockfiles: env.lockfiles, fingerprint: env.fingerprint,
-        commands: { full: command, static: statics },
+        commands: { full: command, static: statics, cwd: charter.dir },
         startedAt, finishedAt, seconds, runs, log: logFile,
       };
       writeAtomic(receiptFile, receipt);
@@ -261,26 +281,26 @@ function cmdVerify(repo, stateDir) {
     if (!receipt.commands || typeof receipt.commands.full !== 'string' || !receipt.commands.full) reasons.push('回执缺少 commands.full');
     if (!Array.isArray(receipt.runs) || receipt.runs.length === 0) reasons.push('回执缺少执行记录 runs');
     else {
-      if (!receipt.runs.every((x) => x && x.exit === 0)) reasons.push('回执里有非 0 或缺失的退出码');
       const cmds = receipt.commands || {};
       const expected = [{ label: 'full', command: cmds.full }];
       if (Array.isArray(cmds.static)) cmds.static.forEach((c, i) => expected.push({ label: 'static-' + (i + 1), command: c }));
-      const byLabel = new Map(receipt.runs.map((x) => [x && x.label, x]));
-      for (const e of expected) {
-        const got = byLabel.get(e.label);
-        if (!got) reasons.push('runs 缺少 ' + e.label + ' 的执行记录');
+      if (receipt.runs.length !== expected.length) reasons.push('runs 条数与应执行的命令数不一致');
+      for (let i = 0; i < Math.min(expected.length, receipt.runs.length); i++) {
+        const e = expected[i];
+        const got = receipt.runs[i];
+        if (!got || got.label !== e.label) reasons.push('runs 第 ' + (i + 1) + ' 条应是 ' + e.label);
         else if (e.command && got.command !== e.command) reasons.push(e.label + ' 的命令与 commands 不一致');
-        else if (got.exit !== 0) reasons.push(e.label + ' 退出码不是 0');
+        else if (got.exit !== 0 || got.timedOut || got.signal) reasons.push(e.label + ' 没有成功退出');
       }
-      const extra = receipt.runs.filter((x) => x && !expected.some((e) => e.label === x.label));
-      if (extra.length) reasons.push('runs 里有未声明的执行记录：' + extra.map((x) => x.label).join(','));
     }
     const charter = charterOf(repo);
-    if (charter && charter.full) {
+    if (!charter || charter.error || !charter.full) reasons.push((charter && charter.error) || '无法核对测试章程');
+    else {
+      if ((receipt.commands && receipt.commands.cwd ? receipt.commands.cwd : '.') !== charter.dir) reasons.push('运行目录与测试章程不一致');
       if (receipt.commands && receipt.commands.full !== charter.full) reasons.push('全量命令与测试章程不一致');
       const st = receipt.commands && Array.isArray(receipt.commands.static) ? receipt.commands.static : [];
-      if (charter.static) {
-        if (st.length !== 1 || st[0] !== charter.static) reasons.push('静态检查命令与测试章程不一致');
+      if (charter.statics.length) {
+        if (!matchesStatics(st, charter.statics)) reasons.push('静态检查命令与测试章程不一致');
       } else if (st.length) reasons.push('章程记无静态检查，但回执带静态检查命令');
     }
     if (wantCommand && receipt.commands && receipt.commands.full !== wantCommand) reasons.push('全量命令与回执不一致');

@@ -47,7 +47,7 @@ run 记录新增一个顶层字段 `verification`：`{ "mode": "full" | "impact"
 |---|---|
 | `pipeline-files` | `<repoRoot>/.pipeline/` 下 `task.md`、`progress.md`、`executor.md`、`reviewer.md` 都在且非空 |
 | `scope` | `tools/scope_check.js` 的 `outOfScope` 为空（`--base` 传主分支，默认 `main`） |
-| `executor-full-test` | `executor.md` 里同时有 `task.md` 记的那条全量测试命令、和一处 `退出码` 或 `exit code` 后跟数字 |
+| `executor-full-test` | 按 `PROTOCOL.md` 核对 `executor.md` 的全量命令或各条影响集命令，以及每条静态检查。每条命令最后一次执行须退出码 0。普通叙述不覆盖执行结果 |
 | `reviewer-full-test` | 同上，查 `reviewer.md` |
 
 四项全过 → 退出码 0、`verdict` 是 `ok`；任何一项不过 → 退出码 1、那一项 `ok: false` 且 `detail` 说清缺什么，其余项照常给结论。**某一项自己跑不起来**（文件读不了、`scope_check.js` 退非 0、不是 git 仓库、`--base` 指向不存在的分支）也算它不过——「没得比」不许放过。参数识别不了 → `usage:` 打到标准错误、退出码 2。

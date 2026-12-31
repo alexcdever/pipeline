@@ -8,11 +8,11 @@
 // 共享缓存目录：<git-common-dir>/pipeline/cache/structure-tools（同一仓库的所有 worktree 共用，
 // 不同仓库隔离）。$PIPELINE_STRUCTURE_CACHE 只给测试用；正常运行不设，也不读 ~/.cache / LOCALAPPDATA。
 // git clone 失败时自动回退用它。
-// 输出: JSON { target, cache, tools: [{name,url,dir,commit,reusedFrom?,venvPathsRewritten?}], errors }
+// 输出: JSON { target, cache, tools: [{name,url,dir,commit,reusedFrom?,venvPathsRewritten?,prepared?,dependencyFallback?}], errors }
 // 退出码: 0 成功 / 1 有仓库失败 / 2 用法错误
 const { spawnSync } = require('node:child_process');
 const {
-  existsSync, mkdirSync, cpSync, readdirSync, readFileSync, writeFileSync, statSync, rmSync,
+  existsSync, mkdirSync, cpSync, readdirSync, readFileSync, writeFileSync, statSync, lstatSync, rmSync,
 } = require('node:fs');
 const { join, resolve } = require('node:path');
 const paths = require('./paths');
@@ -41,6 +41,7 @@ function defaultCacheDir(worktree) {
 function rewriteVenv(dir, fromDir) {
   const venv = join(dir, '.venv');
   if (!existsSync(venv)) return 0;
+  if (lstatSync(venv).isSymbolicLink()) throw new Error('.venv 必须是实体目录');
   let n = 0;
   const rewriteFile = (f) => {
     let buf;
@@ -54,7 +55,7 @@ function rewriteVenv(dir, fromDir) {
   for (const lib of ['lib', 'Lib']) {
     const libDir = join(venv, lib);
     if (!existsSync(libDir)) continue;
-    for (const py of readdirSync(libDir)) {
+    for (const py of lib === 'Lib' ? [''] : readdirSync(libDir)) {
       const site = join(libDir, py, 'site-packages');
       if (!existsSync(site)) continue;
       for (const f of readdirSync(site)) if (f.endsWith('.pth')) rewriteFile(join(site, f));
@@ -69,13 +70,59 @@ function rewriteVenv(dir, fromDir) {
   return n;
 }
 
+// mutator 从同级 crapper 加载解析器。只有仍调用旧接口的版本需要约束依赖。
+function needsDownload(dir, name) {
+  const helper = name === 'dryer' ? join(dir, 'src/dryer/treesitter.py')
+    : join(dir, '../crapper/src/crapper/languages/treesitter.py');
+  if (!existsSync(helper)) return false;
+  const imports = [...readFileSync(helper, 'utf8').matchAll(/from\s+tree_sitter_language_pack\s+import\s*(\([^)]*\)|[^\n]*)/gs)].map((x) => x[1]).join(' ');
+  return /\bdownload\b/.test(imports);
+}
+
+function prepareTool(dir, name, offline, update) {
+  const venv = join(dir, '.venv');
+  if (existsSync(venv) && lstatSync(venv).isSymbolicLink()) throw new Error('.venv 必须是实体目录');
+  const win = process.platform === 'win32';
+  const python = join(venv, win ? 'Scripts/python.exe' : 'bin/python');
+  const run = (cmd, args) => {
+    const r = spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', timeout: 120000,
+      env: { ...process.env, PYTHONPATH: '', PYTHONHOME: '', PIP_DISABLE_PIP_VERSION_CHECK: '1' } });
+    if (r.status !== 0) throw new Error(r.error?.message || String(r.stderr || r.stdout || '退出码 ' + r.status).trim().split(/\r?\n/).slice(-2).join(' '));
+  };
+  const install = (requirement) => {
+    const args = ['-I', '-m', 'pip', 'install', '--quiet', '-e', '.'];
+    if (requirement) args.push(requirement);
+    run(python, args);
+  };
+  const fresh = !existsSync(python);
+  if (fresh && !offline) run(win ? 'python' : 'python3', ['-m', 'venv', venv]);
+  const legacy = needsDownload(dir, name);
+  const api = 'from tree_sitter_language_pack import ' + (legacy ? 'download, get_parser' : 'get_parser');
+  const probe = () => {
+    run(python, ['-I', '-c', api]);
+    run(python, ['-I', '-c', 'import sys, pathlib, ' + name + '; sys.exit(0 if pathlib.Path(' + name + '.__file__).resolve().is_relative_to(pathlib.Path.cwd().resolve()) else "工具指向旧目录")']);
+    run(python, ['-I', '-m', name, '--help']);
+  };
+  const result = { prepared: true, python };
+  if (!fresh) {
+    try { probe(); if (!update) return result; }
+    catch (e) { if (offline) throw new Error('离线环境不可用：' + e.message); }
+  } else if (offline) {
+    throw new Error('离线缺少可用的 .venv，请先联网运行 --seed-cache');
+  }
+  if (legacy) result.dependencyFallback = 'tree-sitter-language-pack<2';
+  install(result.dependencyFallback);
+  probe();
+  return result;
+}
+
 function main() {
   const wt = arg('worktree');
   const update = process.argv.includes('--update');
   const offline = process.argv.includes('--offline');
   const seedCache = process.argv.includes('--seed-cache');
   const sourceArg = arg('source');
-  if (!wt) {
+  if (!wt || (update && (offline || sourceArg))) {
     console.error('usage: node tools/structure_tools.js --worktree <worktree path> [--update] [--source <dir>] [--offline] [--seed-cache]');
     process.exit(2);
   }
@@ -131,12 +178,18 @@ function main() {
       }
       const item = { name: repo.name, url: repo.url, dir, commit: git(dir, ['rev-parse', 'HEAD']) };
       if (reusedFrom) { item.reusedFrom = reusedFrom; item.venvPathsRewritten = rewritten; }
+      try {
+        Object.assign(item, prepareTool(dir, repo.name, offline || !!source, update));
+      } catch (prepErr) {
+        item.error = prepErr.message;
+        out.errors.push({ name: repo.name, error: prepErr.message });
+      }
       out.tools.push(item);
     } catch (e) {
       out.errors.push({ name: repo.name, error: e.message });
     }
   }
-  if (seedCache && out.tools.length) {
+  if (seedCache && !out.errors.length && out.tools.length === REPOS.length) {
     mkdirSync(cacheDir, { recursive: true });
     for (const t of out.tools) {
       const dst = join(cacheDir, t.name);
@@ -149,6 +202,6 @@ function main() {
   process.exit(out.errors.length ? 1 : 0);
 }
 
-module.exports = { rewriteVenv, REPOS, defaultCacheDir };
+module.exports = { rewriteVenv, needsDownload, REPOS, defaultCacheDir };
 
 if (require.main === module) main();
