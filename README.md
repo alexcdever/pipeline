@@ -15,7 +15,7 @@
 | `PROTOCOL.md` | 执行层协议：宿主侧命令执行设施返回给 agent 的通用外壳（JSON schema、字段含义、`degraded` 标记规则）。`SKILL.md` 只要求「输出可回查、退出码不能代替验收」，包装格式在这里 |
 | `GLOSSARY.md` | 术语表 |
 | `FLAKY.md` | 不稳定测试排除清单的**模板**：用途、移出日期的含义、四列格式、判定方法、时限到期后会发生什么。第一次真的移出时才复制进项目，位置跟着测试代码走 |
-| `templates/` | 派发材料与 `task.md` 的模板：`task.md` 上段 12 字段占位符、派发材料三层各一节。复制后填空，不靠记性枚举 |
+| `templates/` | 派发材料、`task.md` 与主代理反馈模板（`feedback.md`）：复制后填空，不靠记性枚举 |
 | `tools/` | Node.js 确定性工具：`wait_check`（等待判定）、`scope_check`（范围核对集合差）、`residual_scan`（四源盘点）、`cleanup`（保序清场）、`paths`（数据落点）、`lint`（收尾检查 + run 记录）、`report`（滚动基线 + 报告草稿）、`issue`（报告命中 → issue 草稿与预填链接）、`structure_tools`（克隆结构判据三工具）、`test_receipt`（全量验证回执 run/verify/status/invalidate 与周期全量状态）、`migrate`（v1 用户目录数据迁移）。零依赖 |
 | `test/` | 回归测试，平铺一层、文件名 `*.test.js`。**现在覆盖 `tools/paths.js`、`tools/lint.js`、`tools/report.js`、`tools/issue.js`、`tools/structure_tools.js`、`tools/test_receipt.js`、`tools/cleanup.js`（只测 `collectLinks`）**——`residual_scan`、`scope_check`、`wait_check` 这三个还没有测试，改坏它们不会有东西报警。夹具与共用小工具是 `test/helpers.js`、`test/lint-fixture.js`、`test/report-fixture.js`、`test/issue-fixture.js`、`test/fixtures/`（文件名都不带 `.test`，不进 glob）。跑法见下面「本仓库自己的测试」 |
 | `MIGRATION.md` | 从前一版（带 `pipeline_tools` 的那版）迁过来的一次性清理清单。**不是契约的一部分** |
@@ -54,8 +54,8 @@
 
 **测试章程是项目资产**（`AGENTS.md`「测试」一节）；**运行状态是仓库级的**（`<git-common-dir>/pipeline/`，不进 Git，不读用户目录）。
 
-- **小套件**（单次全量 ≤ 预算一半）：执行者自检、审查者复验、主树复验三处都跑全量集合 + 静态检查。
-- **大套件档**（单次全量 > 预算一半）：三处跑**影响集**（由当次 agent 对改动面自主判断，不绑定语言、不要求项目填命令；强制回落全量；审查者只扩不减）+ 静态检查；main 上每 5 次合并或 7 天做一次周期全量兜底。
+- **小套件**（单次全量 ≤ 5 分钟）：执行者自检、审查者复验、主树复验三处都跑全量集合 + 静态检查。
+- **大套件档**（单次全量 > 5 分钟；缺省锚点，章程可改）：三处跑**影响集**（由当次 agent 对改动面自主判断，不绑定语言、不要求项目填命令；强制回落全量；审查者只扩不减）+ 静态检查；main 上每 5 次合并或 7 天做一次周期全量兜底。
 - **进入共享主干之前**按项目形态决定：无可靠 CI 且直接推主干 → 本地全量（可凭同一提交的 `test_receipt.js` 回执免重复）；有可靠远端门禁 → 远端承担；开发分支推送 → 影响集即可。已有门禁不得擅自削弱；push 永远是人类开发者的动作。
 - **双循环测试驱动**：外层验收测试（ATDD，先红、单独提交、审查者检出复现）+ 内层 TDD（局部行为红-绿-重构，可合并实现提交但保留红灯证据）；简单行为允许两层重合。
 - **主代理不重做完整审查**：机械项交给 `tools/lint.js`，语义核对证据是否支撑原标准，按风险抽查（可派一次性子代理）；主树复验按合并前后差异重算验证范围，已充分验收且条件未变的项不重复走入口。

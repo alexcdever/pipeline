@@ -62,3 +62,25 @@ test('lint：影响集模式——task.md 写「验证方式：影响集」时�
     assert.strictEqual(check('executor-full-test').ok, false);
   });
 });
+
+
+test('lint：同一文档后一条验证退出码 1 覆盖前面的 0；声明了静态检查时静态非 0 不算通过', () => {
+  withTempDir((dir) => {
+    const { check } = runWith(dir, (repo) => writeDoc(repo, 'executor.md',
+      '# executor\n\n- `node --test "test/*.test.js"` → 退出码 0\n- `node --test "test/*.test.js"` → 退出码 1\n'));
+    assert.strictEqual(check('executor-full-test').ok, false);
+    assert.match(check('executor-full-test').detail, /退出码不是 0/);
+  });
+  withTempDir((dir) => {
+    const { result, check } = runWith(dir, (repo) => {
+      const tf = pipelineFile(repo, 'task.md');
+      fs.writeFileSync(tf, fs.readFileSync(tf, 'utf8') + '\n- 静态检查命令：`node --check app.js`\n');
+      writeDoc(repo, 'executor.md', '# executor\n\n- `node --test "test/*.test.js"` → 退出码 0\n- 静态检查 `node --check app.js` → 退出码 1\n');
+      writeDoc(repo, 'reviewer.md', '# reviewer\n\n- `node --test "test/*.test.js"` → 退出码 0\n- 静态检查 → 退出码 0\n');
+    });
+    assert.strictEqual(result.status, 1);
+    assert.strictEqual(check('executor-full-test').ok, false);
+    assert.match(check('executor-full-test').detail, /静态检查退出码不是 0/);
+    assert.strictEqual(check('reviewer-full-test').ok, true);
+  });
+});

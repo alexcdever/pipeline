@@ -137,36 +137,55 @@ function verificationModeOf(taskText) {
   return null;
 }
 
-// 第 3、4 项：文档里要有验证命令原文（大套件档选跑时允许「影响集」），且同一处（命令行起往后最多两行）出现「退出码 0」。
-// 非 0 退出码、或只写了别的命令的退出码（如 git status 退出码 0 而 npm test 未跑）不算通过。
+// 静态检查命令：task.md 非描述性记录里的「- 静态检查命令：」行（第一对反引号；「无静态检查」不算）。
+function staticCommandOf(taskText) {
+  if (!taskText) return null;
+  const line = /^[ \t]*-[ \t]*静态检查命令[：:][ \t]*(.*)$/m.exec(taskText);
+  if (!line || /无静态检查/.test(line[1])) return null;
+  const tick = /`([^`]+)`/.exec(line[1]);
+  return tick ? tick[1] : null;
+}
+
+// 在一段文档里找一条「目标词（命令或影响集）之后最多两行内、退出码为 0」的证据；
+// 多条候选以最后一条为准：先成功后失败不算通过；「未跑」不算通过。
+function evidenceDigit(docText, target, modeIsImpact) {
+  const lines = String(docText).split(/\r?\n/);
+  let lastMatch = null; // { hasTarget, value, notRun }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let pos = line.indexOf(target);
+    if (pos < 0 && modeIsImpact) pos = line.indexOf('影响集');
+    if (pos < 0) continue;
+    const window = [line.slice(pos), ...lines.slice(i + 1, i + 3)].join('\n');
+    if (/未跑|没跑|没有跑|not run/i.test(window)) { lastMatch = { hasTarget: true, value: null, notRun: true }; continue; }
+    const m = /(?:退出码|exit code|exit)[ \t]*[:：]?[ \t]*(-?\d+)/i.exec(window);
+    lastMatch = { hasTarget: true, value: m ? Number(m[1]) : null, notRun: false };
+  }
+  return lastMatch;
+}
+
+// 第 3、4 项：文档里要有验证命令原文或影响集（大套件档）之后、最后的退出码是 0；
+// 若 task.md 声明了静态检查命令，还要求文档里有「静态检查」且退出码 0。
 function checkRecordedFullTest(id, docName, docText, command, taskText) {
   if (taskText === null) return { id, ok: false, detail: '读不到 .pipeline/task.md' };
   if (command === null) return { id, ok: false, detail: 'task.md 里没记全量测试命令' };
   if (docText === null) return { id, ok: false, detail: '没有 .pipeline/' + docName };
   const mode = verificationModeOf(taskText);
-  const lines = docText.split(/\r?\n/);
-  let hasCommand = false;
-  let okZero = false;
-  let bad = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    let pos = line.indexOf(command);
-    if (pos < 0 && mode === 'impact') pos = line.indexOf('影响集');
-    if (pos < 0) continue;
-    hasCommand = true;
-    const window = [line.slice(pos), ...lines.slice(i + 1, i + 3)].join('\n');
-    if (/未跑|没跑|没有跑|not run/i.test(window)) { bad = '写了未跑'; continue; }
-    const m = /(?:退出码|exit code|exit)[ \t]*[:：]?[ \t]*(-?\d+)/i.exec(window);
-    if (m) {
-      if (Number(m[1]) === 0) okZero = true;
-      else bad = '退出码 ' + m[1];
-    }
-  }
-  if (hasCommand && okZero) return { id, ok: true, detail: docName + ' 记了验证命令与退出码 0' };
+  const full = evidenceDigit(docText, command, mode === 'impact');
   const lacking = [];
-  if (!hasCommand) lacking.push('没记全量测试命令「' + command + '」' + (mode === 'impact' ? '或影响集' : ''));
-  else if (bad) lacking.push('验证记录的退出码不是 0（' + bad + '）');
-  else lacking.push('没记退出码 0（验证命令后要写「退出码 0」）');
+  if (!full || !full.hasTarget) lacking.push('没记全量测试命令「' + command + '」' + (mode === 'impact' ? '或影响集' : ''));
+  else if (full.notRun) lacking.push('写了未跑');
+  else if (full.value === null) lacking.push('没记退出码 0（验证命令后要写「退出码 0」）');
+  else if (full.value !== 0) lacking.push('验证记录的退出码不是 0（退出码 ' + full.value + '）');
+  const staticCmd = staticCommandOf(taskText);
+  if (staticCmd) {
+    const st = evidenceDigit(docText, staticCmd, false) || evidenceDigit(docText, '静态检查', false);
+    if (!st || !st.hasTarget) lacking.push('没记静态检查结果（要写「静态检查」或命令原文 + 退出码 0）');
+    else if (st.notRun) lacking.push('静态检查写了未跑');
+    else if (st.value === null) lacking.push('静态检查没记退出码 0');
+    else if (st.value !== 0) lacking.push('静态检查退出码不是 0（退出码 ' + st.value + '）');
+  }
+  if (!lacking.length) return { id, ok: true, detail: docName + ' 记了验证命令与退出码 0' };
   return { id, ok: false, detail: docName + ' ' + lacking.join('、') };
 }
 

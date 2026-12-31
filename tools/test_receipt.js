@@ -233,7 +233,13 @@ function cmdVerify(repo, stateDir) {
   const receiptFile = join(stateDir, 'test-receipt.json');
   const maxAgeHours = Number(arg('max-age-hours', '24'));
   const wantCommand = arg('command');
-  const wantRef = arg('ref') ? normRef(repo, arg('ref')) : null;
+  let wantRef = arg('ref') ? normRef(repo, arg('ref')) : null;
+  if (!wantRef) {
+    let cur = null;
+    try { cur = git(repo, ['symbolic-ref', '-q', '--short', 'HEAD']); } catch {}
+    if (!cur) { console.error('当前不在分支上（detached HEAD），verify 需要 --ref'); process.exit(2); }
+    wantRef = 'refs/heads/' + cur;
+  }
   const reasons = [];
   const receipt = readJson(receiptFile);
   if (!receipt) reasons.push('没有回执文件');
@@ -254,7 +260,21 @@ function cmdVerify(repo, stateDir) {
     if (receipt.fingerprint !== env.fingerprint) reasons.push('依赖锁文件指纹与回执不一致');
     if (!receipt.commands || typeof receipt.commands.full !== 'string' || !receipt.commands.full) reasons.push('回执缺少 commands.full');
     if (!Array.isArray(receipt.runs) || receipt.runs.length === 0) reasons.push('回执缺少执行记录 runs');
-    else if (!receipt.runs.every((x) => x && x.exit === 0)) reasons.push('回执里有非 0 或缺失的退出码');
+    else {
+      if (!receipt.runs.every((x) => x && x.exit === 0)) reasons.push('回执里有非 0 或缺失的退出码');
+      const cmds = receipt.commands || {};
+      const expected = [{ label: 'full', command: cmds.full }];
+      if (Array.isArray(cmds.static)) cmds.static.forEach((c, i) => expected.push({ label: 'static-' + (i + 1), command: c }));
+      const byLabel = new Map(receipt.runs.map((x) => [x && x.label, x]));
+      for (const e of expected) {
+        const got = byLabel.get(e.label);
+        if (!got) reasons.push('runs 缺少 ' + e.label + ' 的执行记录');
+        else if (e.command && got.command !== e.command) reasons.push(e.label + ' 的命令与 commands 不一致');
+        else if (got.exit !== 0) reasons.push(e.label + ' 退出码不是 0');
+      }
+      const extra = receipt.runs.filter((x) => x && !expected.some((e) => e.label === x.label));
+      if (extra.length) reasons.push('runs 里有未声明的执行记录：' + extra.map((x) => x.label).join(','));
+    }
     const charter = charterOf(repo);
     if (charter && charter.full) {
       if (receipt.commands && receipt.commands.full !== charter.full) reasons.push('全量命令与测试章程不一致');

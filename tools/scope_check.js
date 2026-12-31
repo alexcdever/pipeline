@@ -48,7 +48,12 @@ const changed = new Set([...mergeBaseDiff, ...commitFiles]);
 const deprecatedFiles = new Set();
 for (const sha of deprecated) {
   const out = git(worktree, ['show', '--pretty=format:', '--name-only', sha]);
-  for (const f of out.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) deprecatedFiles.add(f);
+  for (const f of out.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
+    // 该文件在作废提交之后又被改过（或已删）的不再豁免：豁免只覆盖作废提交留下的那一版内容。
+    let same = false;
+    try { same = git(worktree, ['diff', '--quiet', sha, 'HEAD', '--', f]) === '' && spawnSync('git', ['-C', worktree, 'cat-file', '-e', 'HEAD:' + f]).status === 0; } catch { same = false; }
+    if (same) deprecatedFiles.add(f);
+  }
 }
 function inScope(f) {
   return scope.some(s => f === s || f.startsWith(s.endsWith('/') ? s : s + '/'));

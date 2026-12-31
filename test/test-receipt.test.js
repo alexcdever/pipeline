@@ -224,3 +224,25 @@ test('回执带依赖指纹；失败暂停被一次成功 run 清除', () => {
     assert.equal(st2.json.paused, false);
   } finally { shrug(repo); }
 });
+
+
+test('verify：runs 必须覆盖每条静态命令；缺省 ref 要求当前分支与回执一致', () => {
+  const STAT = process.execPath + ' -e "process.exit(0)"';
+  const repo = makeRepoWith(OK, STAT);
+  try {
+    assert.equal(run(['run', '--repo', repo, '--command', OK, '--static', STAT], repo).status, 0);
+    const rf = path.join(stateOf(repo), 'test-receipt.json');
+    const rec = JSON.parse(fs.readFileSync(rf, 'utf8'));
+    assert.equal(rec.runs.length, 2);
+    assert.equal(rec.runs[1].label, 'static-1');
+    assert.equal(run(['verify', '--repo', repo], repo).status, 0, '缺 --ref 时默认核当前分支');
+    // 删掉静态检查那条执行记录 → verify 失败
+    fs.writeFileSync(rf, JSON.stringify({ ...rec, runs: [rec.runs[0]] }));
+    assert.equal(run(['verify', '--repo', repo, '--command', OK], repo).status, 1);
+    // 同提交切到别的分支：默认 verify 失败，显式 --ref main 才通过
+    fs.writeFileSync(rf, JSON.stringify(rec));
+    sh('git', ['checkout', '-q', '-b', 'other'], repo);
+    assert.equal(run(['verify', '--repo', repo], repo).status, 1);
+    assert.equal(run(['verify', '--repo', repo, '--ref', 'main'], repo).status, 0);
+  } finally { shrug(repo); }
+});

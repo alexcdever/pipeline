@@ -43,3 +43,24 @@ test('scope_check：作废提交自己的文件被豁免，之后的越界文件
     assert.strictEqual(out.verdict, 'out-of-scope');
   });
 });
+
+
+test('scope_check：作废提交碰过的文件之后又被改过，不再豁免', () => {
+  withTempDir((dir) => {
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(repo);
+    git(['init', '-q', '-b', 'main'], repo);
+    commitFile(repo, 'tools/a.txt', 'a\n', 'base');
+    git(['checkout', '-q', '-b', 'task'], repo);
+    const dep = commitFile(repo, 'other', 'old\n', 'deprecated');
+    commitFile(repo, 'other', 'new\n', 'later change to same file');
+    fs.mkdirSync(path.join(repo, '.pipeline'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.pipeline', 'task.md'), [
+      '# t', '', '```scope', 'tools/', '```', '', '```deprecated-commits', dep, '```', '',
+    ].join('\n'));
+    const out = run(repo, 'main');
+    assert.ok(out.outOfScope.includes('other'), '被后续提交改过的作废文件必须算越界：' + JSON.stringify(out));
+    assert.ok(!out.onlyDeprecated.includes('other'));
+    assert.strictEqual(out.verdict, 'out-of-scope');
+  });
+});
